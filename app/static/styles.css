@@ -4857,6 +4857,63 @@ footer { padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px))
   background: var(--surface);
 }
 
+/* 「待完成」标题行里的复制入口 (2026-11-09)。
+   跟计数徽标并排挂在右侧, 小尺寸 ghost 按钮 —— 它是"顺手就能点"的
+   备用动作, 不该跟主操作抢视觉权重。 */
+.p-copy-btn {
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.p-copy-btn:hover { border-color: var(--accent); color: var(--text-1); }
+/* 手机上 32px 高的按钮点不准 (规范 §1.5 的 44px 触控下限)。
+   这条必须写在上面那条之后 —— 同特异度下后来者才生效。 */
+@media (max-width: 767px), (max-height: 500px) {
+  .p-copy-btn { min-height: 44px; }
+}
+
+/* 文字版汇总: 默认收起 (details 不带 open), 展开后是一段纯文本。
+   排版按"能直接打印/贴走"来定: 保留换行与等宽字, 长任务名自动折行
+   而不是把整行撑破卡片。 */
+.p-text-box {
+  margin-bottom: var(--space-2);
+  padding: var(--space-2);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.p-text-box__sum {
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.p-text-box__sum::-webkit-details-marker { display: none; }
+.p-text-box__sum::after {
+  content: "▾";
+  margin-left: var(--space-1);
+  font-size: var(--fs-caption);
+  color: var(--text-3);
+  transition: transform .15s;
+}
+.p-text-box[open] > .p-text-box__sum::after { transform: rotate(180deg); }
+.p-text-box__pre {
+  margin: var(--space-2) 0 0;
+  font-family: var(--font-num);
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+  color: var(--text-1);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 /* 任务行: 勾选框在左, 右对齐分钟数与状态。 */
 .p-row {
   display: flex;

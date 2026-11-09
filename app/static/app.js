@@ -694,6 +694,88 @@ function renderKidBoardWhenReady(b, root) {
   return Promise.resolve(paint());
 }
 
+// ====== 待完成 · 文字版汇总 (2026-11-09) ======
+//
+// 家长要复述"今天还欠什么"时, 得逐行抄卡片 —— 抄漏一条就得出错误结论。
+// 这里把待办压成"一条一行"的纯文本, 复制出去直接能贴 (群里/给老师/记纸上)。
+//
+// 纯函数, 不碰 DOM: 页面展示的那段文字与剪贴板里的内容共用它 ——
+// 只有一处真相, 不会出现"看到的"和"复制到的"对不上。
+//
+// 分组口径: 学科按 SUBJECT_ORDER 排; 培训/习惯本来就没有科目, 各成一组。
+// 序号跨组连续 —— 打印出来是"第几件事", 不是"第几科"。
+function pendingGroupLabel(item) {
+  if (item.task_kind === 'training') return '培训';
+  if (item.task_kind === 'habit') return '习惯';
+  return item.subject || '其他';
+}
+
+function buildPendingText(dateLabel, items) {
+  const list = (items || []).filter(Boolean);
+  if (!list.length) return '';
+  // 分组顺序固定: 学科在前 (SUBJECT_ORDER), 培训/习惯在后。
+  // 不按"遇到谁就先出谁"分组 —— 那样同一份清单两次复制出来的顺序可能不同。
+  const order = [...SUBJECT_ORDER, '培训', '习惯', '其他'];
+  const buckets = new Map();
+  list.forEach(it => {
+    const label = pendingGroupLabel(it);
+    if (!buckets.has(label)) buckets.set(label, []);
+    buckets.get(label).push(it);
+  });
+  const totalMin = list.reduce((s, it) => s + (Number(it.est_minutes) || 0), 0);
+  // 首行用 filter(Boolean) 拼: 日期缺了就把日期那截去掉, 而不是留个前导空格
+  const head = [dateLabel, '待完成清单', `· ${list.length} 项`, `· 约 ${totalMin} 分钟`].filter(Boolean).join(' ');
+  const lines = [head];
+  let no = 0;
+  const dump = (label) => {
+    const g = buckets.get(label);
+    if (!g || !g.length) return;
+    lines.push(`【${label}】`);
+    g.forEach(it => {
+      no += 1;
+      const mins = Number(it.est_minutes) || 0;
+      lines.push(`${no}. [ ] ${it.task_name || ''} (${mins} 分钟)`);
+    });
+  };
+  order.forEach(dump);
+  // 不在既定顺序里的 (后端将来加了新分类): 兜底列出来, 不能悄悄漏掉一条
+  buckets.forEach((g, label) => { if (!order.includes(label)) dump(label); });
+  return lines.join('\n');
+}
+
+// 「待完成」卡片里的复制入口 + 折叠的文字版汇总。
+//
+// 卡片本身只在还有待办时渲染, 所以"全部完成 → 按钮消失"不用额外判断:
+// 卡片没了, 按钮自然没了。需求里"常驻"的落点就在这儿 —— 只要还有一条
+// 没做完, 按钮就在标题行里, 不用滚动去找。
+function renderPendingCopyBox(card, dateLabel, pending) {
+  if (!card) return;
+  const text = buildPendingText(dateLabel, pending);
+  const title = card.querySelector('.card-title');
+  if (title) {
+    const btn = el('<button type="button" class="p-copy-btn">复制文本</button>');
+    btn.addEventListener('click', () => {
+      copyToClipboard(text, '已复制待完成清单').then(ok => {
+        // 复制失败时不改文案 —— 说"已复制"而其实没复制上, 比什么都不说更糟
+        if (!ok) return;
+        btn.textContent = '已复制';
+        setTimeout(() => { btn.textContent = '复制文本'; }, 1500);
+      });
+    });
+    title.appendChild(btn);
+  }
+  const body = card.querySelector('.card-body');
+  if (body) {
+    // <details> 不带 open = 默认收起。文字版是"要复制的人用的备用件",
+    // 不是每次打开看板都要读的内容 —— 默认摊开会把待办列表挤出首屏。
+    const box = el('<details class="p-text-box"><summary class="p-text-box__sum">文字版汇总</summary><pre class="p-text-box__pre"></pre></details>');
+    // 用 textContent 赋值而不是拼进 innerHTML: 任务名是家长手输的,
+    // 里面带 "<" "&" 时拼字符串会把版式打乱。
+    box.querySelector('.p-text-box__pre').textContent = text;
+    body.insertBefore(box, body.firstChild);
+  }
+}
+
 // 家长端批改台 (2026-11-01 双角色改造)
 // 概览卡 + 待完成/已收尾分区沿用既有结构与类名 (tests/test_density.py 逐字钉着),
 // 在它上面加一行数据卡与一句直白结论, 任务行换成可勾选的密集行, 顶部挂批量操作条。
@@ -860,10 +942,15 @@ function renderParentBoard(b, root) {    const titleEl = document.getElementById
         : el(`<details class="card ${cls || ''}"><summary class="card-title">${title}<span class="count">${doneN}/${items.length}</span></summary><div class="card-body"></div></details>`);
       items.forEach(item => card.querySelector('.card-body').appendChild(renderParentRow(item, null, _focusActualId)));
       root.appendChild(card);
+      // 返回卡片: 调用方要往里挂东西时用得上 (「待完成」卡片挂复制入口)。
+      return card;
     };
     // 批量操作条 (2026-11-01): 勾选 >=1 条才出现, 固定在任务区顶部。
     renderParentBatchBar(root);
-    section('待完成', pending, 'sec-pending', true);
+    const pendingCard = section('待完成', pending, 'sec-pending', true);
+    // 复制入口 + 文字版汇总 (2026-11-09): 挂在「待完成」卡片上。
+    // 全部做完时卡片不渲染, 按钮也就跟着消失 —— 不必另写判断。
+    renderPendingCopyBox(pendingCard, b.date, pending);
     section('已收尾', settled, 'sec-settled', false);
 
     // 选做分组 (2026-09-28 用户反馈: 默认展开; 2026-10-29: 全做完则折叠)
@@ -2353,18 +2440,24 @@ function appendRetryCopyRow(raw) {
 }
 
 // 复制原文到剪贴板 (兼容老浏览器)
-function copyToClipboard(text) {
+//
+// okMsg 可选: 成功提示语。既有调用点 (登记页「复制原文」) 不传, 提示语仍是
+// "已复制原文"; 看板的「复制文本」传自己的话术, 免得家长复制完了还在
+// 「原文」两个字上找线索。
+//
+// 返回 Promise<boolean>: 调用方可以据此决定要不要把按钮文案改成"已复制" ——
+// 复制失败时也改成"已复制"就是骗人。
+function copyToClipboard(text, okMsg = '已复制原文') {
   if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(
-      () => toast('已复制原文'),
-      () => fallbackCopy(text)
+    return navigator.clipboard.writeText(text).then(
+      () => { toast(okMsg); return true; },
+      () => fallbackCopy(text, okMsg)
     );
-    return;
   }
-  fallbackCopy(text);
+  return Promise.resolve(fallbackCopy(text, okMsg));
 }
 
-function fallbackCopy(text) {
+function fallbackCopy(text, okMsg = '已复制原文') {
   const ta = document.createElement('textarea');
   ta.value = text;
   ta.style.position = 'fixed';
@@ -2374,7 +2467,8 @@ function fallbackCopy(text) {
   let ok = false;
   try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
   document.body.removeChild(ta);
-  toast(ok ? '已复制原文' : '复制失败, 请手动选中');
+  toast(ok ? okMsg : '复制失败, 请手动选中');
+  return ok;
 }
 
 // AI 没给预估时长时的兜底: 优先用家长在设置页配的基线, 而不是写死的 15.
