@@ -1063,14 +1063,27 @@ function buildBoardInsight({ pct, pending, estRemaining, estTotal, actTotal }) {
 }
 
 // 三张数据卡: 完成率 / 剩余用时 / 学科分布。
+//
+// 学科分布 (2026-11-09 用户反馈: 「多个科目应该横着展示, 加起来刚好 100%」):
+// 原来每科画一条独立的条, 各自四舍五入 → 三科加起来 93% 或 101%,
+// 家长看一眼就是"这图不对"。现在改成:
+//   - 一条横着的堆叠条, 每科一段, 段宽就是它的占比;
+//   - 占比走 sharePercents (最大余数法), 几段加起来**正好 100%**;
+//   - 分母是各科预估用时之和 (选做不在里面), 所以条正好铺满整条。
+// 科目名与占比文本换行分行 (名字一行、占比一行), 图例横向排开 ——
+// 挤在一行时"语文 38%"三个字就把卡片挤窄了。
 function renderParentStatRow({ p, pct, pending, settledCount, estRemaining, subjStats }) {
-  const estTotal = p.est_total || 0;
-  const bars = subjStats.length
-    ? subjStats.map(s => {
-        const w = estTotal ? Math.round(s.total / estTotal * 100) : 0;
-        return `<span class="p-stat__bar"><i class="p-stat__bar-fill ${s.className}" style="width:${w}%"></i>`
-          + `<em>${escapeAttr(s.label)} ${w}%</em></span>`;
-      }).join('')
+  const mins = subjStats.map(s => s.total || 0);
+  const pcts = subjStats.length ? sharePercents(mins) : [];
+  const stack = subjStats.map((s, i) =>
+    `<i class="p-stat__seg ${s.className}" style="width:${pcts[i]}%"></i>`).join('');
+  const legend = subjStats.map((s, i) =>
+    `<span class="p-stat__legend-item">
+       <span class="p-stat__legend-name"><i class="p-stat__dot ${s.className}"></i>${escapeAttr(s.label)}</span>
+       <span class="p-stat__legend-pct">${pcts[i]}%</span>
+     </span>`).join('');
+  const dist = subjStats.length
+    ? `<div class="p-stat__stack">${stack}</div><div class="p-stat__legend">${legend}</div>`
     : '<span class="muted">今天没有必做科目</span>';
   return el(`
     <div class="p-stat-row">
@@ -1086,8 +1099,8 @@ function renderParentStatRow({ p, pct, pending, settledCount, estRemaining, subj
       </div>
       <div class="p-stat p-stat--dist">
         <div class="p-stat__label">学科分布</div>
-        <div class="p-stat__bars">${bars}</div>
-        <div class="p-stat__hint">按预估用时占比</div>
+        ${dist}
+        <div class="p-stat__hint">按必做用时占比</div>
       </div>
     </div>
   `);
