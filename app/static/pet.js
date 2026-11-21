@@ -437,7 +437,7 @@ function renderGemsPage(root) {
           <span>今日 +${data.today_earned}</span>
         </div>
       </header>
-      <form class="gem-form" id="gem-form">
+      <form class="gem-form" id="gem-form" novalidate>
         <div class="gem-form__row">
           <label>数量
             <input name="gems" type="number" min="1" max="20" value="1" required>
@@ -466,6 +466,11 @@ function renderGemsPage(root) {
         <h3>最近记录</h3>
         ${data.ledger.length ? data.ledger.map(_gemRowHtml).join('') : '<p class="muted">还没有宝石记录。</p>'}
       </div>
+      <div class="gem-audit">
+        <h3>审计日志</h3>
+        <p class="muted">每次余额变动都留痕，撤销发放也不会删除记录。</p>
+        ${(data.audit || []).length ? data.audit.map(_auditRowHtml).join('') : '<p class="muted">还没有余额变动。</p>'}
+      </div>
     </div>`;
 
   root.querySelectorAll('[data-preset]').forEach(btn => {
@@ -484,6 +489,34 @@ function renderGemsPage(root) {
   root.querySelectorAll('[data-revoke]').forEach(btn => {
     btn.addEventListener('click', () => _revokeGem(btn.dataset.revoke, btn));
   });
+}
+
+const GEM_ACTION_LABELS = {
+  grant_bonus: '家长发放',
+  revoke_bonus: '撤销发放',
+  award_a_plus: 'A+ 奖励',
+  revoke_a_plus: '撤销 A+',
+  spend_shop: '商店消费',
+};
+
+function _gemTime(iso) {
+  try {
+    return new Date(iso).toLocaleString('zh-CN', {
+      month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+    });
+  } catch (e) { return ''; }
+}
+
+function _auditRowHtml(row) {
+  const label = GEM_ACTION_LABELS[row.action] || row.action;
+  const cls = row.delta > 0 ? 'is-plus' : 'is-spend';
+  return `
+    <div class="audit-row ${cls}">
+      <span class="audit-row__time">${escapeAttr(_gemTime(row.created_at))}</span>
+      <span class="audit-row__label">${escapeAttr(label)}${row.note ? ' · ' + escapeAttr(row.note) : ''}</span>
+      <span class="audit-row__flow">${row.balance_before} → ${row.balance_after}</span>
+      <strong>${row.delta > 0 ? '+' : ''}${row.delta}</strong>
+    </div>`;
 }
 
 function _gemRowHtml(row) {

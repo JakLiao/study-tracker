@@ -791,10 +791,23 @@ class GemLedgerItem(BaseModel):
     created_at: datetime
 
 
+class GemAuditItem(BaseModel):
+    id: int
+    action: str
+    delta: int
+    balance_before: int
+    balance_after: int
+    ref_type: str | None = None
+    ref_id: int | None = None
+    note: str | None = None
+    created_at: datetime
+
+
 class KidGemsResponse(BaseModel):
     balance: int
     today_earned: int
     ledger: list[GemLedgerItem] = []
+    audit: list[GemAuditItem] = []
 
 
 class GemAwardRequest(BaseModel):

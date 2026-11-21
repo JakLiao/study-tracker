@@ -19,6 +19,7 @@ MANUAL_LABELS = {
     "other": "其他",
 }
 LEDGER_LIMIT = 30
+AUDIT_LIMIT = 50
 
 
 def lock_child(conn, family_id: int, child_id: int) -> None:
@@ -26,6 +27,32 @@ def lock_child(conn, family_id: int, child_id: int) -> None:
     conn.execute(
         "SELECT id FROM children WHERE id = %s AND family_id = %s FOR UPDATE",
         (child_id, family_id),
+    )
+
+
+def record_audit(
+    conn,
+    *,
+    family_id: int,
+    child_id: int,
+    action: str,
+    delta: int,
+    balance_before: int,
+    balance_after: int,
+    ref_type: str | None = None,
+    ref_id: int | None = None,
+    note: str | None = None,
+) -> None:
+    """追加一条余额变动审计. 必须与账本写入在同一事务里, 撤销也不删审计."""
+    conn.execute(
+        "INSERT INTO kid_gem_audit "
+        "(family_id, child_id, action, delta, balance_before, balance_after, "
+        " ref_type, ref_id, note, created_at) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (
+            family_id, child_id, action, delta, balance_before, balance_after,
+            ref_type, ref_id, note, datetime.now(timezone.utc),
+        ),
     )
 
 
@@ -72,6 +99,31 @@ def _ledger_rows(conn, family_id: int, child_id: int) -> list[dict[str, Any]]:
     ]
 
 
+def _audit_rows(conn, family_id: int, child_id: int) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT id, action, delta, balance_before, balance_after, "
+        "       ref_type, ref_id, note, created_at "
+        "FROM kid_gem_audit "
+        "WHERE family_id = %s AND child_id = %s "
+        "ORDER BY id DESC LIMIT %s",
+        (family_id, child_id, AUDIT_LIMIT),
+    ).fetchall()
+    return [
+        {
+            "id": int(r["id"]),
+            "action": r["action"],
+            "delta": int(r["delta"]),
+            "balance_before": int(r["balance_before"]),
+            "balance_after": int(r["balance_after"]),
+            "ref_type": r.get("ref_type"),
+            "ref_id": r["ref_id"],
+            "note": r.get("note"),
+            "created_at": r["created_at"],
+        }
+        for r in rows
+    ]
+
+
 def get_gems(target: date | None = None) -> dict[str, Any]:
     family_id, child_id = _scope(None, None)
     day = target or local_today()
@@ -80,6 +132,7 @@ def get_gems(target: date | None = None) -> dict[str, Any]:
             "balance": balance_of(conn, family_id, child_id),
             "today_earned": earned_on(conn, family_id, child_id, day),
             "ledger": _ledger_rows(conn, family_id, child_id),
+            "audit": _audit_rows(conn, family_id, child_id),
         }
 
 
@@ -107,6 +160,13 @@ def award_plus(assignment_id: int) -> dict[str, Any]:
         )
         granted = cur.fetchone() is not None
         balance = balance_of(conn, family_id, child_id)
+        if granted:
+            record_audit(
+                conn, family_id=family_id, child_id=child_id,
+                action="award_a_plus", delta=1,
+                balance_before=balance - 1, balance_after=balance,
+                ref_type="assignment", ref_id=assignment_id, note="A+ 优秀",
+            )
     return {"assignment_id": assignment_id, "granted": granted, "balance": balance}
 
 
@@ -121,25 +181,48 @@ def revoke_plus(assignment_id: int) -> dict[str, Any]:
             raise AssignmentNotFoundError()
         child_id = int(row["child_id"])
         lock_child(conn, family_id, child_id)
-        conn.execute(
-            "DELETE FROM kid_gem_ledger "
+        gem_row = conn.execute(
+            "SELECT id, gems, note FROM kid_gem_ledger "
             "WHERE assignment_id = %s AND family_id = %s AND child_id = %s "
-            "AND reason = 'earn_a_plus'",
+            "AND reason = 'earn_a_plus' FOR UPDATE",
             (assignment_id, family_id, child_id),
-        )
+        ).fetchone()
+        if gem_row:
+            before = balance_of(conn, family_id, child_id)
+            conn.execute("DELETE FROM kid_gem_ledger WHERE id = %s", (gem_row["id"],))
+            delta = -int(gem_row["gems"])
+            record_audit(
+                conn, family_id=family_id, child_id=child_id,
+                action="revoke_a_plus", delta=delta,
+                balance_before=before, balance_after=before + delta,
+                ref_type="assignment", ref_id=assignment_id,
+                note=gem_row.get("note") or "撤销 A+",
+            )
         balance = balance_of(conn, family_id, child_id)
     return {"assignment_id": assignment_id, "granted": False, "balance": balance}
 
 
 def revoke_assignment_gem(conn, *, assignment_id: int, family_id: int, child_id: int) -> int:
     """撤销完成时删 A+ 行; 由 assignment_service 在同一事务里调用."""
-    cur = conn.execute(
-        "DELETE FROM kid_gem_ledger "
+    gem_row = conn.execute(
+        "SELECT id, gems, note FROM kid_gem_ledger "
         "WHERE assignment_id = %s AND family_id = %s AND child_id = %s "
-        "AND reason = 'earn_a_plus'",
+        "AND reason = 'earn_a_plus' FOR UPDATE",
         (assignment_id, family_id, child_id),
+    ).fetchone()
+    if not gem_row:
+        return 0
+    before = balance_of(conn, family_id, child_id)
+    conn.execute("DELETE FROM kid_gem_ledger WHERE id = %s", (gem_row["id"],))
+    delta = -int(gem_row["gems"])
+    record_audit(
+        conn, family_id=family_id, child_id=child_id,
+        action="revoke_a_plus", delta=delta,
+        balance_before=before, balance_after=before + delta,
+        ref_type="assignment", ref_id=assignment_id,
+        note=gem_row.get("note") or "撤销 A+",
     )
-    return cur.rowcount
+    return 1
 
 
 def grant_bonus(
@@ -180,6 +263,13 @@ def grant_bonus(
             ledger_id = int(existing["id"]) if existing else None
             granted = False
         balance = balance_of(c, fam, kid)
+        if granted and ledger_id is not None:
+            record_audit(
+                c, family_id=fam, child_id=kid,
+                action="grant_bonus", delta=amount,
+                balance_before=balance - amount, balance_after=balance,
+                ref_type="ledger", ref_id=ledger_id, note=text,
+            )
     return {"granted": granted, "balance": balance, "ledger_id": ledger_id}
 
 
@@ -189,12 +279,20 @@ def revoke_bonus(ledger_id: int) -> dict[str, Any]:
         # 与发放/购买共用孩子行锁, 避免撤销与扣款并发时余额读到旧值。
         lock_child(c, fam, kid)
         row = c.execute(
-            "SELECT reason FROM kid_gem_ledger "
+            "SELECT id, gems, note, reason FROM kid_gem_ledger "
             "WHERE id = %s AND family_id = %s AND child_id = %s FOR UPDATE",
             (ledger_id, fam, kid),
         ).fetchone()
         if not row or row["reason"] != "bonus_manual":
             raise GemEntryNotRevocableError()
+        before = balance_of(c, fam, kid)
         c.execute("DELETE FROM kid_gem_ledger WHERE id = %s", (ledger_id,))
+        delta = -int(row["gems"])
+        record_audit(
+            c, family_id=fam, child_id=kid,
+            action="revoke_bonus", delta=delta,
+            balance_before=before, balance_after=before + delta,
+            ref_type="ledger", ref_id=ledger_id, note=row.get("note"),
+        )
         balance = balance_of(c, fam, kid)
     return {"revoked": True, "balance": balance}

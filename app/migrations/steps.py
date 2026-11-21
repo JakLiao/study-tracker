@@ -455,6 +455,29 @@ V7_STEPS: tuple[Step, ...] = (
 )
 
 
+V8_STEPS = (
+    """
+    CREATE TABLE IF NOT EXISTS kid_gem_audit (
+        id             BIGSERIAL PRIMARY KEY,
+        family_id      BIGINT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+        child_id       BIGINT NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+        action         TEXT NOT NULL,
+        delta          INTEGER NOT NULL,
+        balance_before INTEGER NOT NULL,
+        balance_after  INTEGER NOT NULL,
+        ref_type       TEXT,
+        ref_id         BIGINT,
+        note           TEXT,
+        created_at     TIMESTAMPTZ NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_gem_audit_family_child
+        ON kid_gem_audit(family_id, child_id, id DESC)
+    """,
+)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, name="baseline", steps=V1_STEPS),
     Migration(version=2, name="daily_reflections", steps=V2_STEPS),
@@ -463,4 +486,5 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=5, name="kid_rewards", steps=V5_STEPS),
     Migration(version=6, name="kid_reward_note", steps=V6_STEPS),
     Migration(version=7, name="gems_pet_shop", steps=V7_STEPS),
+    Migration(version=8, name="gem_audit", steps=V8_STEPS),
 )

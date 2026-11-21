@@ -111,6 +111,12 @@ def buy(item_key: str) -> dict[str, Any]:
             (family_id, child_id, local_today(), -price,
              f"神秘商人 · {meta['name']} ×1", now),
         )
+        gem_service.record_audit(
+            conn, family_id=family_id, child_id=child_id,
+            action="spend_shop", delta=-price,
+            balance_before=balance, balance_after=balance - price,
+            ref_type="shop", note=f"神秘商人 · {meta['name']} ×1",
+        )
 
         if item_key == "divine_egg":
             cur = conn.execute(
