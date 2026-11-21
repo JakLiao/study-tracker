@@ -83,16 +83,18 @@ def list_shop() -> dict[str, Any]:
         }
 
 
-def buy(item_key: str) -> dict[str, Any]:
+def buy(item_key: str, quantity: int = 1) -> dict[str, Any]:
     if item_key not in SHOP_ITEMS:
         raise UnknownShopItemError()
     meta = SHOP_ITEMS[item_key]
+    if meta["max_owned"] is not None or quantity < 1:
+        quantity = 1
     family_id, child_id = _scope(None, None)
 
     with _write_conn(None) as conn:
         gem_service.lock_child(conn, family_id, child_id)
         balance = gem_service.balance_of(conn, family_id, child_id)
-        price = int(meta["price_gems"])
+        price = int(meta["price_gems"]) * quantity
         if balance < price:
             raise InsufficientGemsError(
                 f"宝石不够: 现在只有 {balance} 颗, 需要 {price} 颗"
@@ -109,13 +111,13 @@ def buy(item_key: str) -> dict[str, Any]:
             "(family_id, child_id, gem_date, gems, reason, note, created_at) "
             "VALUES (%s, %s, %s, %s, 'spend_shop', %s, %s)",
             (family_id, child_id, local_today(), -price,
-             f"神秘商人 · {meta['name']} ×1", now),
+             f"神秘商人 · {meta['name']} ×{quantity}", now),
         )
         gem_service.record_audit(
             conn, family_id=family_id, child_id=child_id,
             action="spend_shop", delta=-price,
             balance_before=balance, balance_after=balance - price,
-            ref_type="shop", note=f"神秘商人 · {meta['name']} ×1",
+            ref_type="shop", note=f"神秘商人 · {meta['name']} ×{quantity}",
         )
 
         if item_key == "divine_egg":
@@ -132,10 +134,11 @@ def buy(item_key: str) -> dict[str, Any]:
             conn.execute(
                 "INSERT INTO kid_item_inventory "
                 "(family_id, child_id, item_key, quantity, updated_at) "
-                "VALUES (%s, %s, %s, 1, %s) "
+                "VALUES (%s, %s, %s, %s, %s) "
                 "ON CONFLICT (family_id, child_id, item_key) DO UPDATE SET "
-                "quantity = kid_item_inventory.quantity + 1, updated_at = EXCLUDED.updated_at",
-                (family_id, child_id, item_key, now),
+                "quantity = kid_item_inventory.quantity + EXCLUDED.quantity, "
+                "updated_at = EXCLUDED.updated_at",
+                (family_id, child_id, item_key, quantity, now),
             )
 
         return {

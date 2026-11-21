@@ -67,6 +67,7 @@
 }
 .shop-card button.primary { background: #e89b2f; border-color: #e89b2f; color: #fff; }
 .shop-card button:disabled { opacity: .5; cursor: not-allowed; }
+.shop-card__buy { display: flex; gap: 6px; }
 .gem-debt { padding: 8px 12px; border-radius: 10px; background: #fff0f0; color: #a33; font-size: 13px; }
 .pet-overlay {
   position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center;
@@ -105,7 +106,9 @@
   .pet-head { flex-direction: column; }
   .pet-wallet { justify-content: flex-start; }
   .shop-card { grid-template-columns: 52px 1fr; }
-  .shop-card button { grid-column: 1 / -1; width: 100%; }
+  .shop-card > button { grid-column: 1 / -1; width: 100%; }
+  .shop-card__buy { grid-column: 1 / -1; }
+  .shop-card__buy button { flex: 1; }
 }
 
 /* 家长端宝石页 */

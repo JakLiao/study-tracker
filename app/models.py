@@ -885,6 +885,7 @@ class ShopBuyRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     item_key: str
+    quantity: int = 1
 
 
 class ShopBuyResponse(BaseModel):

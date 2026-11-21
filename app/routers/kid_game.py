@@ -86,4 +86,6 @@ def get_shop() -> KidShopResponse:
 
 @router.post("/kid/shop/buy", response_model=ShopBuyResponse)
 def buy_item(body: ShopBuyRequest) -> ShopBuyResponse:
-    return ShopBuyResponse.model_validate(shop_service.buy(body.item_key))
+    return ShopBuyResponse.model_validate(
+        shop_service.buy(body.item_key, body.quantity)
+    )

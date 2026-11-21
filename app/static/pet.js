@@ -163,19 +163,30 @@ function _shopHtml() {
 function _shopCard(item, balance) {
   const limit = item.max_owned != null && item.owned >= item.max_owned;
   const afford = balance >= item.price_gems;
-  let text = `兑换 · ${item.price_gems} 宝石`;
-  if (limit) text = '已拥有';
-  else if (!afford) text = `再攒 ${item.price_gems - balance} 颗`;
+  let action = '';
+  if (item.key === 'energy_stone') {
+    action = `<div class="shop-card__buy">${[1, 5, 10].map(qty => {
+      const cost = item.price_gems * qty;
+      const ok = balance >= cost;
+      return `<button class="${ok ? 'primary' : ''}" data-buy="${item.key}" data-qty="${qty}"
+        title="${cost} 颗宝石" ${ok ? '' : 'disabled'}>${qty}个</button>`;
+    }).join('')}</div>`;
+  } else {
+    let text = `兑换 · ${item.price_gems} 宝石`;
+    if (limit) text = '已拥有';
+    else if (!afford) text = `再攒 ${item.price_gems - balance} 颗`;
+    action = `<button class="${limit || !afford ? '' : 'primary'}" data-buy="${item.key}"
+      ${limit || !afford ? 'disabled' : ''}>${text}</button>`;
+  }
   return `
     <div class="shop-card">
       ${_petImg(`${PET_ASSET}/items/${item.key}.webp`, item.name, 'shop-ico')}
       <div class="shop-card__main">
         <strong>${escapeAttr(item.name)}</strong>
         <p>${escapeAttr(item.desc)}</p>
-        <span class="muted">持有 ${item.owned}${item.max_owned ? ` / ${item.max_owned}` : ''}</span>
+        <span class="muted">持有 ${item.owned}${item.max_owned ? ` / ${item.max_owned}` : ''}${item.key === 'energy_stone' ? ` · 每颗 ${item.price_gems} 宝石` : ''}</span>
       </div>
-      <button class="${limit || !afford ? '' : 'primary'}" data-buy="${item.key}"
-        ${limit || !afford ? 'disabled' : ''}>${text}</button>
+      ${action}
     </div>`;
 }
 
@@ -233,15 +244,16 @@ async function _reloadPetData() {
 async function _buyItem(key, btn) {
   const item = (_shopData.items || []).find(i => i.key === key);
   if (!item) return;
+  const qty = Number(btn.dataset.qty || 1);
   if (key !== 'energy_stone' && !confirm(`兑换${item.name}要 ${item.price_gems} 颗宝石，确定吗？`)) return;
   btn.disabled = true;
   try {
-    const r = await api('POST', '/kid/shop/buy', { item_key: key });
+    const r = await api('POST', '/kid/shop/buy', { item_key: key, quantity: qty });
     _petData = r.pet;
     _shopData = { gem_balance: r.gem_balance, items: r.items };
     if (key === 'divine_egg') _petPane = 'pet';
     renderPetPage(document.getElementById('view-pet'));
-    toast(`换到了 ${item.name}`);
+    toast(qty > 1 ? `换到了 ${item.name} ×${qty}` : `换到了 ${item.name}`);
   } catch (e) {
     toast(e.message);
     btn.disabled = false;

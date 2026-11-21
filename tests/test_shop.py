@@ -23,8 +23,8 @@ def _shop(app_client) -> dict:
     return r.json()
 
 
-def _buy(app_client, key: str):
-    return app_client.post("/api/kid/shop/buy", json={"item_key": key})
+def _buy(app_client, key: str, quantity: int = 1):
+    return app_client.post("/api/kid/shop/buy", json={"item_key": key, "quantity": quantity})
 
 
 def test_shop_lists_three_items(app_client):
@@ -51,6 +51,38 @@ def test_buy_energy_stone(app_client):
             "SELECT quantity FROM kid_item_inventory WHERE item_key = 'energy_stone'"
         ).fetchone()[0]
     assert qty == 1
+
+
+def test_buy_energy_stone_in_bulk(app_client):
+    _grant(app_client, 20)
+    r = _buy(app_client, "energy_stone", 5)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["gem_balance"] == 15
+    stone = next(i for i in body["items"] if i["key"] == "energy_stone")
+    assert stone["owned"] == 5
+
+    r = _buy(app_client, "energy_stone", 10)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["gem_balance"] == 5
+    stone = next(i for i in body["items"] if i["key"] == "energy_stone")
+    assert stone["owned"] == 15
+
+    r = _buy(app_client, "energy_stone", 10)
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4023"
+
+
+def test_limited_items_ignore_quantity(app_client):
+    _grant(app_client, 20)
+    r = _buy(app_client, "divine_egg", 5)
+    assert r.status_code == 200, r.text
+    assert r.json()["gem_balance"] == 10
+
+    r = _buy(app_client, "genesis_thunder", 5)
+    assert r.status_code == 200, r.text
+    assert r.json()["gem_balance"] == 0
 
 
 def test_buy_egg_creates_pet_and_enforces_limit(app_client):
