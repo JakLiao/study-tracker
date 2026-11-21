@@ -313,9 +313,12 @@ function isKidRole() {
   return currentRole() === ROLE_KID;
 }
 
+// 孩子专属页面: 家长端不能停留, 否则 Tab 被隐藏但视图还亮着。
+const KID_ONLY_TABS = ['pet'];
 // 孩子端强行访问 #/entry / #/week / #/settings 时, 这里放行不了。
 function roleAllowsTab(tab) {
-  return !isKidRole() || KID_TABS.includes(tab);
+  if (isKidRole()) return KID_TABS.includes(tab);
+  return !KID_ONLY_TABS.includes(tab);
 }
 
 function persistRole(role) {

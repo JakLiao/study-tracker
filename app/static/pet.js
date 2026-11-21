@@ -13,7 +13,7 @@ let _petPane = 'pet';
 
 function _petImg(src, alt, cls) {
   return `<img class="${cls || ''}" src="${src}" alt="${escapeAttr(alt)}" ` +
-    `onerror="this.classList.add('is-missing')">`;
+    `onerror="this.removeAttribute('src');this.alt='';this.classList.add('is-missing')">`;
 }
 
 function _gemDate(iso) {
@@ -187,7 +187,7 @@ function _bindPet(box) {
   const feed = box.querySelector('[data-feed]');
   if (feed) feed.addEventListener('click', () => _feedPet(feed));
   const restart = box.querySelector('[data-restart]');
-  if (restart) restart.addEventListener('click', _restartPet);
+  if (restart) restart.addEventListener('click', () => _restartPet(restart));
   box.querySelectorAll('[data-cert]').forEach(card => {
     card.addEventListener('click', () => {
       const owned = (_petData.certificates || []).find(c => c.key === card.dataset.cert);
@@ -205,14 +205,21 @@ function _bindShop(box) {
 
 async function _feedPet(btn) {
   btn.disabled = true;
+  let p;
   try {
-    const p = await api('POST', '/kid/pet/feed');
-    _petData = p;
-    if (p.earned_certificate) _showCertificate(p.earned_certificate);
-    await _reloadPetData();
+    p = await api('POST', '/kid/pet/feed');
   } catch (e) {
     toast(e.message);
     btn.disabled = false;
+    return;
+  }
+  _petData = p;
+  if (p.earned_certificate) _showCertificate(p.earned_certificate);
+  try {
+    await _reloadPetData();
+  } catch (e) {
+    // 喂养已经成功, 只是刷新失败: 用已有数据重画, 别把成功说成失败。
+    renderPetPage(document.getElementById('view-pet'));
   }
 }
 
@@ -241,8 +248,9 @@ async function _buyItem(key, btn) {
   }
 }
 
-async function _restartPet() {
+async function _restartPet(btn) {
   if (!confirm('上一只会回到星海，能量石和证书都留着；下一只要重新买神蛋和创世雷。确定吗？')) return;
+  if (btn) btn.disabled = true;
   try {
     await api('POST', '/kid/pet/restart');
     _petPane = 'pet';
@@ -250,6 +258,7 @@ async function _restartPet() {
     toast('新的神蛋在等你');
   } catch (e) {
     toast(e.message);
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -335,16 +344,27 @@ function _playGemAnimation(delta) {
   const video = overlay.querySelector('video');
   const fallback = overlay.querySelector('.gem-fallback');
   let ended = false;
+  let timer = null;
   const showFallback = () => {
     if (ended) return;
     ended = true;
+    if (timer) clearTimeout(timer);
     video.style.display = 'none';
     fallback.classList.add('is-on');
     overlay.querySelector('.gem-actions').classList.add('is-on');
   };
+  // 首帧迟迟不来 (弱网) 也要有兜底。
+  timer = setTimeout(showFallback, 6000);
   video.addEventListener('error', showFallback);
+  video.addEventListener('playing', () => {
+    if (timer) clearTimeout(timer);
+    const dur = Number(video.duration);
+    const wait = Number.isFinite(dur) && dur > 0 ? dur * 1000 + 1000 : 6000;
+    timer = setTimeout(showFallback, Math.max(1500, wait));
+  });
   video.addEventListener('ended', () => {
     ended = true;
+    if (timer) clearTimeout(timer);
     overlay.querySelector('.gem-actions').classList.add('is-on');
   });
   // 自动播放被拦截时不要停在第一帧, 直接退回宝石弹跳。
@@ -352,8 +372,6 @@ function _playGemAnimation(delta) {
   if (playPromise && typeof playPromise.catch === 'function') {
     playPromise.catch(showFallback);
   }
-  // 视频迟迟没结束时也退回宝石弹跳, 不让用户盯着黑屏。
-  setTimeout(showFallback, 4600);
   overlay.querySelector('[data-gem-done]').addEventListener('click', () => overlay.remove());
 }
 
