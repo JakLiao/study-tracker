@@ -370,6 +370,91 @@ V6_STEPS: tuple[Step, ...] = (
 )
 
 
+# ====== v7: 学习宝石 / 神秘商人 / 九尾狐灵宠 (2026-11-21) ======
+#
+# 为什么宝石不并进 kid_star_ledger: 星星衡量"有没有做", 宝石衡量"做得好不好",
+# 两者来源、消费、撤销规则都不同。混在一张表里会让星星罐的余额被宝石污染。
+#
+# kid_pet 只存"当前这一只"; 九尾圆满重开时把这一行写进 kid_pet_history 再删,
+# 所以 UNIQUE(family_id, child_id) 天然保证"同时只有一只"。
+V7_STEPS: tuple[Step, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS kid_gem_ledger (
+        id            BIGSERIAL PRIMARY KEY,
+        family_id     BIGINT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+        child_id      BIGINT NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+        gem_date      DATE NOT NULL,
+        gems          INTEGER NOT NULL CHECK (gems <> 0),
+        reason        TEXT NOT NULL,
+        assignment_id BIGINT REFERENCES assignments(id) ON DELETE SET NULL,
+        client_token  TEXT,
+        note          TEXT,
+        created_at    TIMESTAMPTZ NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_gem_ledger_family_child_date
+        ON kid_gem_ledger(family_id, child_id, gem_date)
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_gem_ledger_assignment_once
+        ON kid_gem_ledger(assignment_id) WHERE assignment_id IS NOT NULL
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_gem_ledger_client_token
+        ON kid_gem_ledger(client_token) WHERE client_token IS NOT NULL
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS kid_item_inventory (
+        id         BIGSERIAL PRIMARY KEY,
+        family_id  BIGINT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+        child_id   BIGINT NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+        item_key   TEXT NOT NULL,
+        quantity   INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0),
+        updated_at TIMESTAMPTZ NOT NULL,
+        UNIQUE (family_id, child_id, item_key)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS kid_pet (
+        id         BIGSERIAL PRIMARY KEY,
+        family_id  BIGINT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+        child_id   BIGINT NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+        pet_key    TEXT NOT NULL DEFAULT 'nine_tail_fox',
+        fed_total  INTEGER NOT NULL DEFAULT 0 CHECK (fed_total BETWEEN 0 AND 80),
+        claimed_at TIMESTAMPTZ NOT NULL,
+        hatched_at TIMESTAMPTZ,
+        updated_at TIMESTAMPTZ NOT NULL,
+        UNIQUE (family_id, child_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS kid_pet_history (
+        id           BIGSERIAL PRIMARY KEY,
+        family_id    BIGINT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+        child_id     BIGINT NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+        pet_key      TEXT NOT NULL,
+        fed_total    INTEGER NOT NULL,
+        completed_at TIMESTAMPTZ NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_pet_history_family_child
+        ON kid_pet_history(family_id, child_id, completed_at)
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS kid_certificate (
+        id        BIGSERIAL PRIMARY KEY,
+        family_id BIGINT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+        child_id  BIGINT NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+        cert_key  TEXT NOT NULL,
+        earned_at TIMESTAMPTZ NOT NULL,
+        UNIQUE (family_id, child_id, cert_key)
+    )
+    """,
+)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, name="baseline", steps=V1_STEPS),
     Migration(version=2, name="daily_reflections", steps=V2_STEPS),
@@ -377,4 +462,5 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=4, name="week_plan", steps=V4_STEPS),
     Migration(version=5, name="kid_rewards", steps=V5_STEPS),
     Migration(version=6, name="kid_reward_note", steps=V6_STEPS),
+    Migration(version=7, name="gems_pet_shop", steps=V7_STEPS),
 )

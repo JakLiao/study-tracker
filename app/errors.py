@@ -151,6 +151,61 @@ class PinVerifyFailedError(AppError):
     default_message = "密码不对, 再试一次"
 
 
+class AssignmentNotDoneError(AppError):
+    code = "4021"
+    default_message = "作业完成后才能评 A+"
+
+
+class PetNotClaimedError(AppError):
+    code = "4022"
+    default_message = "先去神秘商人买一颗神蛋吧"
+
+
+class InsufficientGemsError(AppError):
+    code = "4023"
+    default_message = "宝石不够啦"
+
+
+class InsufficientItemsError(AppError):
+    code = "4024"
+    default_message = "能量石不够啦"
+
+
+class PetMaxedError(AppError):
+    code = "4025"
+    default_message = "已经九尾圆满啦"
+
+
+class EggNotHatchedError(AppError):
+    code = "4026"
+    default_message = "神蛋要先劈开, 才能喂能量石"
+
+
+class UnknownShopItemError(AppError):
+    code = "4028"
+    default_message = "商店里没有这个商品"
+
+
+class GemEntryNotRevocableError(AppError):
+    code = "4029"
+    default_message = "这条记录不能撤销"
+
+
+class GenesisThunderRequiredError(AppError):
+    code = "4030"
+    default_message = "还需要一枚创世雷才能劈开神蛋"
+
+
+class PurchaseLimitError(AppError):
+    code = "4031"
+    default_message = "这件宝贝只需要一件, 别多买啦"
+
+
+class PetNotMaxedError(AppError):
+    code = "4032"
+    default_message = "还没养到九尾, 不能重新开始"
+
+
 # ====== 5xxx 服务端异常 ======
 class AITimeoutError(AppError):
     code = "5001"

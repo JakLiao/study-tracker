@@ -126,6 +126,8 @@ class AssignmentDTO(BaseModel):
     batch_id: int | None
     created_at: datetime
     updated_at: datetime
+    # 计算字段, 不落库: 由看板/列表查询的 EXISTS 子查询带出。
+    a_plus: bool = False
     # 已过截止时间且仍未收尾 (M2 执行台). 计算字段, 不落库: 判定依赖
     # "现在", 存进 DTO 才能让看板与列表用同一口径显示逾期标记。
     is_overdue: bool = False
@@ -746,6 +748,7 @@ def row_to_assignment_dto(row) -> AssignmentDTO:
         created_at=_as_datetime(row["created_at"]),
         updated_at=_as_datetime(row["updated_at"]),
         is_overdue=_is_overdue(row["deadline_time"], row["status"]),
+        a_plus=bool(row.get("a_plus", False)),
     )
 
 
@@ -774,3 +777,104 @@ def validate_status(value: str) -> Status:
     if value not in config.STATUSES:
         raise ValueError(f"status must be one of {config.STATUSES}")
     return value  # type: ignore[return-value]
+
+
+# ====== 学习宝石 / 神秘商人 / 九尾狐灵宠 ======
+class GemLedgerItem(BaseModel):
+    id: int
+    date: date
+    gems: int
+    reason: str
+    note: str | None = None
+    assignment_id: int | None = None
+    task_name: str | None = None
+    created_at: datetime
+
+
+class KidGemsResponse(BaseModel):
+    balance: int
+    today_earned: int
+    ledger: list[GemLedgerItem] = []
+
+
+class GemAwardRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    assignment_id: int
+
+
+class GemAwardResponse(BaseModel):
+    assignment_id: int
+    granted: bool
+    balance: int
+
+
+class GemGrantRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    gems: Annotated[int, Field(ge=1, le=20)]
+    category: Literal["classwork", "quiz", "praise", "other"] = "classwork"
+    note: Annotated[str, Field(max_length=30)] = ""
+    client_token: Annotated[str, Field(min_length=8, max_length=64)]
+
+
+class GemGrantResponse(BaseModel):
+    granted: bool
+    balance: int
+    ledger_id: int | None = None
+
+
+class GemRevokeResponse(BaseModel):
+    revoked: bool
+    balance: int
+
+
+class CertificateItem(BaseModel):
+    key: str
+    name: str
+    earned_at: datetime
+
+
+class KidPetResponse(BaseModel):
+    claimed: bool
+    status: Literal["unclaimed", "egg", "fox"]
+    fed_total: int = 0
+    tails: int = 0
+    next_tail_at: int | None = None
+    can_hatch: bool = False
+    has_thunder: bool = False
+    maxed: bool = False
+    completed_count: int = 0
+    certificates: list[CertificateItem] = []
+    energy_stones: int = 0
+    gem_balance: int = 0
+
+
+class PetFeedResponse(KidPetResponse):
+    earned_certificate: CertificateItem | None = None
+
+
+class ShopItem(BaseModel):
+    key: str
+    name: str
+    desc: str
+    price_gems: int
+    owned: int
+    max_owned: int | None = None
+
+
+class KidShopResponse(BaseModel):
+    gem_balance: int
+    items: list[ShopItem] = []
+
+
+class ShopBuyRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    item_key: str
+
+
+class ShopBuyResponse(BaseModel):
+    gem_balance: int
+    items: list[ShopItem] = []
+    pet: KidPetResponse | None = None

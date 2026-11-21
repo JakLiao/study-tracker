@@ -49,6 +49,7 @@ def test_migration_creates_schema_and_is_idempotent(scratch_db):
     # 0002 = M3 每日三问, 0003 = M4 训练打卡, 0004 = M5 周课表与周计划,
     # 0005 = 双角色改造 (孩子端星星 / 勋章 / 家长 PIN),
     # 0006 = 星星账本补 note 列 (家长写的奖励说明要能存下来)。
+    # 0007 = 学习宝石 / 商店库存 / 九尾狐灵宠 / 证书。
     expected = [
         "0001_baseline",
         "0002_daily_reflections",
@@ -56,10 +57,11 @@ def test_migration_creates_schema_and_is_idempotent(scratch_db):
         "0004_week_plan",
         "0005_kid_rewards",
         "0006_kid_reward_note",
+        "0007_gems_pet_shop",
     ]
     assert first["pending"] == expected
     assert first["applied"] == expected
-    assert first["version_after"] == 6
+    assert first["version_after"] == 7
     assert first["assignments_before"] is None
     assert first["assignments_after"] == 0
     assert _table_exists(scratch_db, "families")
@@ -76,7 +78,7 @@ def test_migration_creates_schema_and_is_idempotent(scratch_db):
     second = migrate(scratch_db)
     assert second["pending"] == []
     assert second["applied"] == []
-    assert second["version_after"] == 6
+    assert second["version_after"] == 7
 
 
 def test_dry_run_does_not_create_schema(scratch_db):
@@ -89,6 +91,7 @@ def test_dry_run_does_not_create_schema(scratch_db):
         "0004_week_plan",
         "0005_kid_rewards",
         "0006_kid_reward_note",
+        "0007_gems_pet_shop",
     ]
     assert pending_migrations(scratch_db) == expected
     report = migrate(scratch_db, dry_run=True)

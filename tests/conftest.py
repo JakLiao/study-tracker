@@ -58,6 +58,11 @@ BUSINESS_TABLES = (
     "kid_star_ledger",
     "kid_medals",
     "kid_streaks",
+    "kid_gem_ledger",
+    "kid_item_inventory",
+    "kid_pet",
+    "kid_pet_history",
+    "kid_certificate",
     "parent_access",
     "settings",
 )
