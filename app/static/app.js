@@ -298,11 +298,11 @@ const ROLE_KEY = 'st.role';
 const ROLE_PARENT = 'parent';
 const ROLE_KID = 'kid';
 // 孩子端能进的页面只有这三个: 登记 / 周计划 / 设置都是家长的事。
-const KID_TABS = ['board', 'list', 'review'];
+const KID_TABS = ['board', 'list', 'review', 'pet'];
 // 两个角色共用同一套 Tab 键, 只是标签与内容不同。
 const TAB_LABELS = {
   parent: { board: '今日', list: '日历', review: '复盘' },
-  kid: { board: '今日', list: '日历', review: '成绩单' },
+  kid: { board: '今日', list: '日历', review: '成绩单', pet: '灵宠' },
 };
 
 function currentRole() {
@@ -332,7 +332,8 @@ function applyRoleNav() {
     if (labels[t] && span) span.textContent = labels[t];
     // 家长专属的深链落点 (登记 / 周计划 / 设置) 永远不进 Tab 栏:
     // 它们的入口在页面里, 占着 Tab 的位置会把三栏挤成两栏半。
-    if (!labels[t]) b.style.display = 'none';
+    // 角色切换时既要隐藏, 也要把另一个角色的 Tab 重新显示出来。
+    b.style.display = labels[t] ? '' : 'none';
   });
   // 页面内的家长专属入口 (今日页「＋ 登记作业」、日历页「周计划」)
   document.querySelectorAll('.view-parent-only').forEach(b => {
@@ -405,7 +406,7 @@ function applyEyecare(on) {
 //
 // 复盘页原名 weekly (2026-10-30 改名 review): 该页除按周外还提供
 // "本月", 名字里带 weekly 已与内容不符。
-const TABS = ['board', 'entry', 'list', 'week', 'review', 'settings'];
+const TABS = ['board', 'entry', 'list', 'week', 'review', 'settings', 'pet'];
 const DEFAULT_TAB = 'board';
 // 当前所在的 Tab。角色切换后要按它重画, 所以得记着。
 let _activeTab = DEFAULT_TAB;
@@ -510,6 +511,7 @@ function switchTab(name, opts) {
   // 刚选好的「本月」又弹回「本周」。
   if (tab === 'review') setReviewPeriod(_reviewPeriod);
   if (tab === 'settings') loadSettings();
+  if (tab === 'pet' && typeof loadPetPage === 'function') loadPetPage();
 }
 document.querySelectorAll('#tabs button').forEach(btn => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));

@@ -1,0 +1,109 @@
+/* 灵宠 / 宝石页 (2026-11-21) */
+.pet-page { display: flex; flex-direction: column; gap: 14px; }
+.pet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.pet-head h2 { margin: 0; font-size: 22px; }
+.pet-sub { margin: 4px 0 0; color: var(--muted, #7a6a58); font-size: 13px; }
+.pet-wallet { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.gem-pill, .pet-item {
+  display: inline-flex; align-items: center; gap: 4px; padding: 6px 10px;
+  border-radius: 999px; background: #fff8e8; border: 1px solid #efd9a8;
+  font-weight: 700; font-size: 13px; white-space: nowrap;
+}
+.gem-ico { width: 18px; height: 18px; object-fit: contain; }
+.pet-switch { display: flex; gap: 6px; padding: 4px; border-radius: 12px; background: #f3ead9; }
+.pet-switch button {
+  flex: 1; border: 0; border-radius: 9px; padding: 9px 10px; background: transparent;
+  color: #7a6a58; font-weight: 700; cursor: pointer;
+}
+.pet-switch button.is-active { background: #fff; color: #3a2c1d; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+.pet-stage {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  padding: 22px 16px; border-radius: 18px; background: #fffdf7;
+  border: 1px solid #efe3cc; text-align: center;
+}
+.pet-art { width: 210px; height: 210px; object-fit: contain; }
+.pet-art--empty {
+  display: grid; place-items: center; border: 2px dashed #d8c8aa; border-radius: 24px;
+  color: #c8b48e; font-size: 64px; background: #fffaf0;
+}
+.pet-art--fox { width: 240px; height: 240px; }
+.pet-progress { width: min(280px, 90%); height: 10px; border-radius: 999px; background: #efe3cc; overflow: hidden; }
+.pet-progress > div { height: 100%; background: linear-gradient(90deg, #f6c453, #e89b2f); transition: width .25s; }
+.pet-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 6px; }
+.pet-page .primary, .gem-page .primary, .pet-overlay .primary, .gem-overlay .primary {
+  border: 0; border-radius: 12px; padding: 10px 16px; background: #e89b2f; color: #fff;
+  font-weight: 800; cursor: pointer;
+}
+.pet-page .primary:disabled, .gem-page .primary:disabled { opacity: .45; cursor: not-allowed; }
+.cert-wall { padding: 16px; border-radius: 18px; background: #fffdf7; border: 1px solid #efe3cc; }
+.cert-wall h3 { margin: 0 0 10px; font-size: 16px; }
+.cert-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.cert-card {
+  position: relative; display: flex; flex-direction: column; gap: 4px; align-items: flex-start;
+  min-height: 78px; padding: 12px; border-radius: 12px; border: 1px solid #e6d7bd;
+  background: #fffaf0; color: #4a3728; cursor: pointer; text-align: left;
+}
+.cert-card strong { font-size: 14px; }
+.cert-card span { font-size: 12px; color: #8a7964; }
+.cert-card.is-locked { filter: grayscale(1); opacity: .55; }
+.cert-card.is-earned { border-color: #e0b45a; background: linear-gradient(160deg, #fffdf6, #fff2d2); }
+.cert-ribbon { position: absolute; right: 10px; top: 10px; width: 10px; height: 22px; background: #d9534f; border-radius: 2px; }
+.cert-card.is-locked .cert-ribbon { background: #c9c1b5; }
+.shop-head { display: flex; align-items: center; gap: 12px; }
+.shop-head__copy { flex: 1; min-width: 0; }
+.shop-head h3 { margin: 0; }
+.shop-merchant { width: 76px; height: 76px; object-fit: contain; }
+.shop-grid { display: grid; gap: 10px; }
+.shop-card {
+  display: grid; grid-template-columns: 64px 1fr auto; gap: 12px; align-items: center;
+  padding: 12px; border-radius: 14px; background: #fffdf7; border: 1px solid #efe3cc;
+}
+.shop-ico { width: 64px; height: 64px; object-fit: contain; }
+.shop-card__main strong { display: block; margin-bottom: 2px; }
+.shop-card__main p { margin: 0 0 4px; color: #7a6a58; font-size: 13px; }
+.shop-card button {
+  border: 1px solid #e0c795; border-radius: 10px; padding: 8px 10px;
+  background: #fff8e8; color: #7a4b12; font-weight: 700; cursor: pointer; white-space: nowrap;
+}
+.shop-card button.primary { background: #e89b2f; border-color: #e89b2f; color: #fff; }
+.shop-card button:disabled { opacity: .5; cursor: not-allowed; }
+.gem-debt { padding: 8px 12px; border-radius: 10px; background: #fff0f0; color: #a33; font-size: 13px; }
+.pet-overlay {
+  position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center;
+  padding: 20px; background: rgba(46, 35, 22, .55); backdrop-filter: blur(3px);
+}
+.hatch-card, .cert-modal, .gem-overlay__card {
+  position: relative; width: min(360px, 92vw); max-height: 90vh; overflow: auto;
+  border-radius: 20px; background: #fffdf7; padding: 18px; text-align: center;
+  box-shadow: 0 24px 60px rgba(0,0,0,.25);
+}
+.pet-overlay__close {
+  position: absolute; right: 10px; top: 8px; border: 0; background: transparent;
+  font-size: 24px; line-height: 1; cursor: pointer; color: #8a7964;
+}
+.hatch-stage { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.hatch-egg { width: 190px; height: 190px; object-fit: contain; animation: pet-float 1.8s ease-in-out infinite; }
+.hatch-fox { width: 220px; height: 220px; object-fit: contain; animation: pet-pop .4s ease-out; }
+.cert-paper {
+  padding: 22px 16px; border-radius: 12px; border: 2px solid #d9b25e;
+  background: repeating-linear-gradient(0deg, #fffdf6, #fffdf6 22px, #fbf3df 23px);
+}
+.cert-paper__school { font-size: 12px; letter-spacing: .3em; color: #a37a2c; }
+.cert-paper h3 { margin: 10px 0 6px; color: #6b4a1c; }
+.cert-paper__date { color: #8a7964; font-size: 12px; }
+.gem-overlay { position: fixed; inset: 0; z-index: 1250; display: grid; place-items: center; background: rgba(20, 16, 10, .65); }
+.gem-video { width: 100%; max-height: 56vh; border-radius: 14px; background: #000; }
+.gem-fallback { display: none; font-size: 88px; animation: pet-pop .6s ease-out; }
+.gem-fallback.is-on { display: block; }
+.gem-plus { margin: 10px 0 4px; color: #b8791e; font-size: 22px; font-weight: 800; }
+.gem-actions { display: none; }
+.gem-actions.is-on { display: block; }
+.is-missing { opacity: .35; outline: 2px dashed #d8c8aa; }
+@keyframes pet-float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+@keyframes pet-pop { from { transform: scale(.7); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@media (max-width: 520px) {
+  .pet-head { flex-direction: column; }
+  .pet-wallet { justify-content: flex-start; }
+  .shop-card { grid-template-columns: 52px 1fr; }
+  .shop-card button { grid-column: 1 / -1; width: 100%; }
+}

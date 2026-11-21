@@ -131,11 +131,11 @@ def _tab_label(btn_inner: str) -> str:
 # 它们在 DOM 里仍然留着一个**隐藏的深链落点**按钮 (data-tab="entry" 等,
 # 直接打开 #/entry 仍能落到那一页), 但不带 .tab-ico —— 带图标的才算 Tab。
 PARENT_TABS = [("board", "今日"), ("list", "日历"), ("review", "复盘")]
-KID_TAB_LABELS = {"board": "今日", "list": "日历", "review": "成绩单"}
+KID_TAB_LABELS = {"board": "今日", "list": "日历", "review": "成绩单", "pet": "灵宠"}
 # 顶栏 Tab 用到的图标 symbol —— 三个 Tab 各一个 (2026-11-01 双角色改造后
 # 导航只剩三个 Tab, 原来给"登记/周计划/设置"画的三个 symbol 已随入口
 # 一起退到页面里, 不再是 Tab 图标)。
-TAB_SYMBOLS = {"i-tab-today", "i-tab-calendar", "i-tab-review"}
+TAB_SYMBOLS = {"i-tab-today", "i-tab-calendar", "i-tab-review", "i-tab-pet"}
 
 
 def _nav_tabs(index_html: str) -> list:
@@ -147,6 +147,8 @@ def _nav_tabs(index_html: str) -> list:
     out = []
     for m in re.finditer(r'<button[^>]*data-tab="([^"]+)"[^>]*>(.*?)</button>',
                          index_html, re.S):
+        if 'data-role-tab=' in m.group(0):
+            continue
         if '<svg class="tab-ico"' in m.group(2):
             out.append((m.group(1), _tab_label(m.group(2))))
     return out
@@ -380,9 +382,17 @@ def test_tab_icons_inherit_current_color(index_html):
 
 def test_tab_icons_hidden_from_a11y_tree(index_html):
     """图标纯装饰, 读屏只该念出文字, 不能念两遍。"""
-    assert len(re.findall(r'<svg class="tab-ico" aria-hidden="true">', index_html)) == 3
+    # 家长端 3 个 + 孩子端专属的灵宠 = 4 个带图标的 Tab
+    assert len(re.findall(r'<svg class="tab-ico" aria-hidden="true">', index_html)) == 4
     # 文字必须包在 span 里, 否则图标与汉字会挤在一行
     assert len(re.findall(r'<span>[^<]+</span>', index_html)) >= 3
+
+
+def test_kid_pet_tab_exists(index_html):
+    m = re.search(r'<button[^>]*data-tab="pet"[^>]*>', index_html)
+    assert m, "缺少灵宠 Tab"
+    assert 'data-role-tab="kid"' in m.group(0)
+    assert "display:none" in m.group(0)
 
 
 # ====== 1d. 双角色接线 (2026-11-01) ======

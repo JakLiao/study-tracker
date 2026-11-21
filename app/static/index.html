@@ -12,6 +12,7 @@
        macOS(Kaiti SC/Songti SC) 都自带, 不必联网拉 20MB 的中文字库。
        完整字体栈见 styles.css 的 --font-display。 -->
   <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/pet.css" />
   <link rel="stylesheet" href="/static/vendor/flatpickr.min.css" />
   <link rel="stylesheet" href="/static/vendor/flatpickr-theme.css" />
   <!-- 首帧防闪 (2026-11-01 双角色改造): 角色与护眼模式必须在第一帧
@@ -134,7 +135,13 @@
               stroke-linecap="round" />
         <rect x="5.6" y="12.4" width="3.5" height="5.4" rx="1.4" fill="currentColor" opacity=".55" />
         <rect x="10.25" y="9" width="3.5" height="8.8" rx="1.4" fill="currentColor" opacity=".8" />
-        <rect x="14.9" y="5.4" width="3.5" height="12.4" rx="1.4" fill="currentColor" />
+      </symbol>
+      <!-- 灵宠: 狐狸耳朵 + 一点尾巴 -->
+      <symbol id="i-tab-pet" viewBox="0 0 24 24">
+        <path d="M5.2 10.4 3.8 5.6l4.4 2.2a8.6 8.6 0 0 1 7.6 0l4.4-2.2-1.4 4.8a7.2 7.2 0 1 1-13.6 0z"
+              fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+        <circle cx="9.2" cy="12" r=".9" fill="currentColor" />
+        <circle cx="14.8" cy="12" r=".9" fill="currentColor" />
       </symbol>
 
       <!-- 补用时: 沙漏 (2026-10-12 密度优化新增) -->
@@ -204,6 +211,7 @@
       <button data-tab="board" class="active" role="tab" aria-selected="true"><svg class="tab-ico" aria-hidden="true"><use href="#i-tab-today"></use></svg><span>今日</span></button>
       <button data-tab="list" role="tab" aria-selected="false"><svg class="tab-ico" aria-hidden="true"><use href="#i-tab-calendar"></use></svg><span>日历</span></button>
       <button data-tab="review" role="tab" aria-selected="false"><svg class="tab-ico" aria-hidden="true"><use href="#i-tab-review"></use></svg><span>复盘</span></button>
+      <button data-tab="pet" data-role-tab="kid" role="tab" aria-selected="false" style="display:none"><svg class="tab-ico" aria-hidden="true"><use href="#i-tab-pet"></use></svg><span>灵宠</span></button>
       <button data-tab="entry" class="tab-utility" role="tab" aria-selected="false" style="display:none">登记</button>
       <button data-tab="week" class="tab-utility" role="tab" aria-selected="false" style="display:none">周计划</button>
       <button data-tab="settings" class="tab-utility" role="tab" aria-selected="false" style="display:none">设置</button>
@@ -431,6 +439,8 @@
       </div>
     </section>
 
+    <section id="view-pet" class="view" role="tabpanel"></section>
+
     <!-- ====== 设置 ====== -->
     <section id="view-settings" class="view" role="tabpanel">
       <h2>设置</h2>
@@ -504,6 +514,7 @@
        把它提前是安全的。app.js 侧另有 'dual-ready' 事件兜底, 万一将来
        顺序又被改回去, 会自动重画当前页。 -->
   <script src="/static/dual.js"></script>
+  <script src="/static/pet.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
