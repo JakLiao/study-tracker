@@ -14,9 +14,12 @@ from ..models import (
     GemRevokeResponse,
     KidGemsResponse,
     KidPetResponse,
+    KidShopResponse,
     PetFeedResponse,
+    ShopBuyRequest,
+    ShopBuyResponse,
 )
-from ..services import gem_service, pet_service
+from ..services import gem_service, pet_service, shop_service
 
 router = APIRouter(prefix="/api", tags=["kid-game"])
 
@@ -74,3 +77,13 @@ def hatch_pet() -> KidPetResponse:
 @router.post("/kid/pet/restart", response_model=KidPetResponse)
 def restart_pet() -> KidPetResponse:
     return KidPetResponse.model_validate(pet_service.restart())
+
+
+@router.get("/kid/shop", response_model=KidShopResponse)
+def get_shop() -> KidShopResponse:
+    return KidShopResponse.model_validate(shop_service.list_shop())
+
+
+@router.post("/kid/shop/buy", response_model=ShopBuyResponse)
+def buy_item(body: ShopBuyRequest) -> ShopBuyResponse:
+    return ShopBuyResponse.model_validate(shop_service.buy(body.item_key))
