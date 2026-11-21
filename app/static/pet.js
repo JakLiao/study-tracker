@@ -49,7 +49,7 @@ function renderPetPage(root) {
           ${p.completed_count ? `<p class="pet-sub">已养成 ${p.completed_count} 只九尾狐</p>` : ''}
         </div>
         <div class="pet-wallet">
-          <span class="gem-pill">${_petImg(PET_ASSET + '/gems/gem.webp', '宝石', 'gem-ico')} ${p.gem_balance}</span>
+          <span class="gem-pill">${_petImg(PET_ASSET + '/gems/gem.svg', '宝石', 'gem-ico')} ${p.gem_balance}</span>
           <span class="pet-item">能量石 ${p.energy_stones}</span>
           <span class="pet-item">创世雷 ${p.has_thunder ? 1 : 0}</span>
         </div>
@@ -152,7 +152,7 @@ function _shopHtml() {
         <h3>神秘商人</h3>
         <p class="muted">“用宝石换点让小家伙长大的东西吧。”</p>
       </div>
-      <span class="gem-pill">${_petImg(PET_ASSET + '/gems/gem.webp', '宝石', 'gem-ico')} ${balance}</span>
+      <span class="gem-pill">${_petImg(PET_ASSET + '/gems/gem.svg', '宝石', 'gem-ico')} ${balance}</span>
     </div>
     ${balance < 0 ? '<p class="gem-debt">宝石透支了，先去赚宝石再来兑换。</p>' : ''}
     <div class="shop-grid">
@@ -375,26 +375,32 @@ function _playGemAnimation(delta) {
   overlay.querySelector('[data-gem-done]').addEventListener('click', () => overlay.remove());
 }
 
-async function toggleAplus(item, btn) {
+async function awardGem(item, btn) {
+  // 用项目自己的确认弹窗, 而不是原生 confirm: 原生弹窗样式和页面完全脱节,
+  // 按钮顺序还随平台变。这里也把焦点默认放在「取消」上, 防误触。
+  const ok = await confirmDialog({
+    title: '奖励宝石',
+    iconHtml: '<img class="confirm-gem" src="/static/assets/gems/gem.svg" alt="">',
+    lead: '确认给这条作业奖励 1 颗宝石？',
+    target: item.task_name,
+    subject: item.subject || '',
+    note: '每条作业只能奖励一次，发放后不可撤回。',
+    okText: '确认奖励',
+  });
+  if (!ok) return;
   btn.disabled = true;
   try {
-    let msg;
-    if (item.a_plus) {
-      await api('DELETE', `/kid/gems/a-plus/${item.id}`);
-      msg = '已撤销 A+';
-    } else {
-      const r = await api('POST', '/kid/gems/a-plus', { assignment_id: item.id });
-      msg = r.granted === false ? '这颗宝石已经发过了' : '已发 1 颗宝石';
-    }
-    item.a_plus = !item.a_plus;
-    btn.classList.toggle('is-on', item.a_plus);
-    btn.textContent = item.a_plus ? 'A+ 已评' : 'A+';
-    btn.setAttribute('aria-label', item.a_plus ? '撤销 A+' : '评 A+');
-    btn.title = item.a_plus ? '再点一次撤销' : '评 A+，发 1 颗宝石';
-    toast(msg);
+    const r = await api('POST', '/kid/gems/a-plus', { assignment_id: item.id });
+    item.a_plus = true;
+    btn.classList.add('is-granted');
+    btn.setAttribute('aria-label', '已奖励宝石, 每条作业只能奖励一次');
+    btn.title = '每条作业只能奖励一次';
+    btn.innerHTML =
+      '<img class="gem-ico" src="/static/assets/gems/gem.svg" alt="" aria-hidden="true">' +
+      '<span>已奖励</span>';
+    toast(r.granted === false ? '这颗宝石已经发过了' : '已奖励 1 颗宝石');
   } catch (e) {
     toast(e.message);
-  } finally {
     btn.disabled = false;
   }
 }

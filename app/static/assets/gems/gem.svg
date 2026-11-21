@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="宝石">
+  <defs>
+    <linearGradient id="gemBody" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#9BF2FF"/>
+      <stop offset="0.45" stop-color="#54B5F7"/>
+      <stop offset="1" stop-color="#7B5CF6"/>
+    </linearGradient>
+    <linearGradient id="gemTable" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F2FEFF"/>
+      <stop offset="1" stop-color="#A5E7FF"/>
+    </linearGradient>
+    <linearGradient id="gemCore" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#4F97EF"/>
+      <stop offset="1" stop-color="#6A3FD8"/>
+    </linearGradient>
+  </defs>
+  <path d="M18 10H46L62 26 32 58 2 26Z" fill="url(#gemBody)"/>
+  <path d="M2 26 18 10 12 24Z" fill="#FFFFFF" opacity=".28"/>
+  <path d="M62 26 46 10 52 24Z" fill="#1B2370" opacity=".16"/>
+  <path d="M18 10H46L52 24H12Z" fill="url(#gemTable)"/>
+  <path d="M12 24H52L32 58Z" fill="url(#gemCore)"/>
+  <path d="M2 26 12 24 32 58Z" fill="#FFFFFF" opacity=".14"/>
+  <path d="M62 26 52 24 32 58Z" fill="#1B2370" opacity=".14"/>
+  <path d="M20 14H32L29 21H15Z" fill="#FFFFFF" opacity=".6"/>
+  <g fill="none" stroke="#FFFFFF" stroke-opacity=".5" stroke-width="1.2">
+    <path d="M2 26 12 24M52 24 62 26M12 24H52M18 10 12 24M46 10 52 24M32 58 12 24M32 58 52 24"/>
+  </g>
+  <path d="M18 10H46L62 26 32 58 2 26Z" fill="none" stroke="#2C3E9E" stroke-opacity=".25"
+        stroke-width="1.6" stroke-linejoin="round"/>
+</svg>

@@ -1604,14 +1604,18 @@ function renderAssignment(item, withStatus, onChange, focusActualFor) {
       } catch (e) { b.disabled = false; toast('操作失败: ' + e.message); }
     });
     actions.appendChild(b);
-    const aplus = el(
-      `<button class="status-btn aplus${item.a_plus ? ' is-on' : ''}" ` +
-      `aria-label="${item.a_plus ? '撤销 A+' : '评 A+'}" ` +
-      `title="${item.a_plus ? '再点一次撤销' : '评 A+，发 1 颗宝石'}">` +
-      `${item.a_plus ? 'A+ 已评' : 'A+'}</button>`
+    // 宝石奖励: 用宝石图标代替 "A+" 文字, 让"奖励"语义一眼可见。
+    // 每条作业只能奖励一次, 发过的按钮直接锁死, 不给误触重复发放或撤销的机会。
+    const gemBtn = el(
+      `<button class="status-btn gem-award${item.a_plus ? ' is-granted' : ''}" ` +
+      `${item.a_plus ? 'disabled ' : ''}` +
+      `aria-label="${item.a_plus ? '已奖励宝石, 每条作业只能奖励一次' : '奖励 1 颗宝石'}" ` +
+      `title="${item.a_plus ? '每条作业只能奖励一次' : '奖励 1 颗宝石'}">` +
+      `<img class="gem-ico" src="/static/assets/gems/gem.svg" alt="" aria-hidden="true">` +
+      `<span>${item.a_plus ? '已奖励' : '奖励'}</span></button>`
     );
-    aplus.addEventListener('click', () => toggleAplus(item, aplus));
-    actions.appendChild(aplus);
+    if (!item.a_plus) gemBtn.addEventListener('click', () => awardGem(item, gemBtn));
+    actions.appendChild(gemBtn);
   }
   // 今天不做: 未收尾的项才需要; 已跳过的项给"撤销"
   if (item.status === 'todo' || item.status === 'doing') {
@@ -2129,7 +2133,7 @@ function closeModal(result = CANCELLED) {
 // 原生弹窗由浏览器绘制, 完全脱离页面样式: 在这套奶油色调里是一块突兀的
 // 系统灰, 按钮顺序还随平台变, 且无法做任何防误触处理。放进自己的弹窗后
 // 才做得到"红色实心删除键 + 默认焦点落在取消 + 回车不直接删"。
-function confirmDialog({ title, lead, target = '', subject = '', note = '', okText = '确定', danger = false }) {
+function confirmDialog({ title, lead, target = '', subject = '', note = '', okText = '确定', danger = false, iconHtml = '' }) {
   // 已有弹窗在等确认时, 忽略重复点击: 否则第二次点击会覆盖 _modalCloser,
   // 第一个 Promise 再无人结算, 调用方的 await 就永久挂起了。
   if (_modalCloser) return Promise.resolve(false);

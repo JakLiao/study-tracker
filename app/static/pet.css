@@ -145,8 +145,30 @@
 .gem-row strong { color: #2f7a3a; }
 .gem-row.is-spend strong { color: #a33; }
 .gem-revoke { padding: 4px 7px; font-size: 12px; }
-.status-btn.aplus { border-color: #e0c795; background: #fff8e8; color: #7a4b12; }
-.status-btn.aplus.is-on { background: #e89b2f; border-color: #e89b2f; color: #fff; }
+/* 宝石奖励按钮: 已完成作业的奖励入口, 用宝石图标代替 "A+" 文字。
+   发过一次后锁成"已奖励", 不再可点 —— 每条作业只能奖励一次。 */
+.status-btn.gem-award {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border-color: #e0c795;
+  background: #fff8e8;
+  color: #7a4b12;
+}
+.status-btn.gem-award:hover { background: #fff1d6; }
+.status-btn.gem-award .gem-ico { width: 15px; height: 15px; object-fit: contain; }
+/* 确认弹窗里的宝石: 撑满 30px 的图标位, 不跟按钮里的小图标混用尺寸。 */
+.confirm-icon .confirm-gem { width: 22px; height: 22px; display: block; }
+.status-btn.gem-award.is-granted,
+.status-btn.gem-award.is-granted:disabled {
+  /* disabled 默认的 .55 透明度会把"已奖励"说得像失效, 这里保持可读。 */
+  opacity: 1;
+  background: #f4eee2;
+  border-color: #e3d8c4;
+  color: #9a8b74;
+  cursor: default;
+}
+.status-btn.gem-award.is-granted .gem-ico { filter: grayscale(.6); opacity: .65; }
 .gem-audit { padding: 14px; border-radius: 16px; background: #fbfaf6; border: 1px solid #efe3cc; }
 .gem-audit h3 { margin: 0 0 4px; font-size: 16px; }
 .gem-audit > .muted { margin: 0 0 8px; font-size: 12px; }
