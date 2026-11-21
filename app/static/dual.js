@@ -318,6 +318,9 @@ function renderKidCard(item, refresh, isToday = true) {
   const acts = card.querySelector('.kid-card__acts');
 
   if (done) {
+    // 已完成的作业不再计时; 若计时还开着, 顺手停掉, 免得留下一个
+    // 停不下来、还会在「再做到一次」后按旧起点记成几十分钟的计时。
+    cancelTimer(item.id);
     acts.appendChild(el('<span class="kid-card__done">完成啦 ✓</span>'));
   } else if (skipped) {
     acts.appendChild(el(`<span class="kid-card__done is-skipped">${skipText}</span>`));
@@ -339,7 +342,10 @@ function renderKidCard(item, refresh, isToday = true) {
 
   // 计时器 (规范 §7.2): 点开始, 再点停止, 停止后把分钟数写进 actual_minutes。
   // 图标形态 (i-clock): 卡片是单行的, 文字按钮会挤掉任务名的宽度。
-  acts.appendChild(renderTimerButton(item, { cls: 'kid-timer', icon: 'i-clock', onDone: refresh }));
+  // 已完成的作业没有可计的时间, 不放计时按钮。
+  if (!done) {
+    acts.appendChild(renderTimerButton(item, { cls: 'kid-timer', icon: 'i-clock', onDone: refresh }));
+  }
 
   // ⋯ 菜单
   const more = el('<span class="kid-more-wrap"></span>');

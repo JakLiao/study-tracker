@@ -980,6 +980,18 @@ function renderParentBoard(b, root) {    const titleEl = document.getElementById
 // 计时状态存进磁盘, 隔天回来是个早就停了的表, 反而误导人。
 const _timers = new Map();   // assignment_id -> { startedAt, handle }
 
+// 不足 3 分钟不记 —— 孩子误触「开始→立刻停止」会写下 1 分钟的假实耗,
+// 把总用时和估时偏差全部拉低。
+const MIN_TIMER_MS = 3 * 60 * 1000;
+
+// 停掉某个任务的计时并丢弃结果 (任务已完成/被重绘时用)。
+function cancelTimer(id) {
+  const t = _timers.get(id);
+  if (!t) return;
+  clearInterval(t.handle);
+  _timers.delete(id);
+}
+
 function fmtElapsed(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
@@ -987,6 +999,7 @@ function fmtElapsed(ms) {
 
 // 「开始计时」按钮。再点一次停止, 停止后把分钟数 (四舍五入, 最少 1)
 // 写进 actual_minutes —— 走既有的 PATCH /api/assignments/{id}/completion。
+// 不足 3 分钟视为误触, 直接丢弃不写库。
 // 放在 renderAssignment 之外: 补用时那条路径 (展开输入框) 有自己的一套
 // 焦点与预填逻辑, 两边混在一起会互相干扰。
 function renderTimerButton(item, opts) {
@@ -1012,9 +1025,14 @@ function renderTimerButton(item, opts) {
     if (!t) return;
     clearInterval(t.handle);
     _timers.delete(item.id);
-    const minutes = Math.max(1, Math.round((Date.now() - t.startedAt) / 60000));
+    const elapsed = Date.now() - t.startedAt;
     paintIdle();
     label.textContent = '';
+    if (elapsed < MIN_TIMER_MS) {
+      toast('不足 3 分钟, 不记录');
+      return;
+    }
+    const minutes = Math.max(1, Math.round(elapsed / 60000));
     try {
       await api('PATCH', `/assignments/${item.id}/completion`, { actual_minutes: minutes });
       toast(`已记录 ${minutes} 分钟`);

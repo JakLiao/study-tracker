@@ -478,6 +478,23 @@ V8_STEPS = (
 )
 
 
+# ====== v9: 清理无效的计时记录 (2026-11-21) ======
+#
+# 孩子端计时器早期最小记 1 分钟, 误触「开始→立刻停止」就会写下 1 分钟的
+# 实耗。这些假数据会把总用时 / 平均实耗 / 估时偏差都拉低, 所以按用户
+# 要求清掉: 历史遗留下来的 <=1 分钟一律置空, 统计自然回落到预估用时
+# (各处统计都是 COALESCE(actual_minutes, est_minutes))。
+# 新的计时逻辑已改为不足 3 分钟不写入, 不会再有同类脏数据。
+V9_STEPS = (
+    """
+    UPDATE assignments
+       SET actual_minutes = NULL
+     WHERE actual_minutes IS NOT NULL
+       AND actual_minutes <= 1
+    """,
+)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, name="baseline", steps=V1_STEPS),
     Migration(version=2, name="daily_reflections", steps=V2_STEPS),
@@ -487,4 +504,5 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=6, name="kid_reward_note", steps=V6_STEPS),
     Migration(version=7, name="gems_pet_shop", steps=V7_STEPS),
     Migration(version=8, name="gem_audit", steps=V8_STEPS),
+    Migration(version=9, name="clean_short_timer_minutes", steps=V9_STEPS),
 )

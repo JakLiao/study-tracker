@@ -51,6 +51,7 @@ def test_migration_creates_schema_and_is_idempotent(scratch_db):
     # 0006 = 星星账本补 note 列 (家长写的奖励说明要能存下来)。
     # 0007 = 学习宝石 / 商店库存 / 九尾狐灵宠 / 证书。
     # 0008 = 宝石余额变动审计日志。
+    # 0009 = 清理历史遗留的 <=1 分钟计时记录。
     expected = [
         "0001_baseline",
         "0002_daily_reflections",
@@ -60,10 +61,11 @@ def test_migration_creates_schema_and_is_idempotent(scratch_db):
         "0006_kid_reward_note",
         "0007_gems_pet_shop",
         "0008_gem_audit",
+        "0009_clean_short_timer_minutes",
     ]
     assert first["pending"] == expected
     assert first["applied"] == expected
-    assert first["version_after"] == 8
+    assert first["version_after"] == 9
     assert first["assignments_before"] is None
     assert first["assignments_after"] == 0
     assert _table_exists(scratch_db, "families")
@@ -81,7 +83,7 @@ def test_migration_creates_schema_and_is_idempotent(scratch_db):
     second = migrate(scratch_db)
     assert second["pending"] == []
     assert second["applied"] == []
-    assert second["version_after"] == 8
+    assert second["version_after"] == 9
 
 
 def test_dry_run_does_not_create_schema(scratch_db):
@@ -96,6 +98,7 @@ def test_dry_run_does_not_create_schema(scratch_db):
         "0006_kid_reward_note",
         "0007_gems_pet_shop",
         "0008_gem_audit",
+        "0009_clean_short_timer_minutes",
     ]
     assert pending_migrations(scratch_db) == expected
     report = migrate(scratch_db, dry_run=True)
