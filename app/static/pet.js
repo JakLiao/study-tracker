@@ -352,9 +352,8 @@ function _playGemAnimation(delta) {
   if (playPromise && typeof playPromise.catch === 'function') {
     playPromise.catch(showFallback);
   }
-  setTimeout(() => {
-    overlay.querySelector('.gem-actions').classList.add('is-on');
-  }, 4600);
+  // 视频迟迟没结束时也退回宝石弹跳, 不让用户盯着黑屏。
+  setTimeout(showFallback, 4600);
   overlay.querySelector('[data-gem-done]').addEventListener('click', () => overlay.remove());
 }
 
