@@ -74,6 +74,46 @@ def test_hatch_requires_thunder_and_yields_one_tail(app_client):
     assert body["can_hatch"] is False
 
 
+def test_hatch_twice_does_not_consume_second_thunder(app_client):
+    _set_pet(hatched=False)
+    _give("genesis_thunder", 2)
+
+    r = app_client.post("/api/kid/pet/hatch")
+    assert r.status_code == 200, r.text
+
+    r = app_client.post("/api/kid/pet/hatch")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["tails"] == 1
+
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT quantity FROM kid_item_inventory "
+            "WHERE family_id = %s AND child_id = %s AND item_key = 'genesis_thunder'",
+            (default_family_id(), default_child_id()),
+        ).fetchone()
+    assert row["quantity"] == 1
+
+
+def test_hatch_without_pet_is_rejected(app_client):
+    r = app_client.post("/api/kid/pet/hatch")
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4022"
+
+
+def test_feed_without_pet_is_rejected(app_client):
+    r = app_client.post("/api/kid/pet/feed")
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4022"
+
+
+def test_feed_without_stones_is_rejected(app_client):
+    _set_pet(hatched=True, fed=0)
+    r = app_client.post("/api/kid/pet/feed")
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4024"
+
+
 def test_feed_egg_is_rejected(app_client):
     _set_pet(hatched=False)
     r = app_client.post("/api/kid/pet/feed")
@@ -116,6 +156,21 @@ def test_feed_certificate_thresholds(app_client, fed, cert_key):
     assert r.json()["earned_certificate"]["key"] == cert_key
 
 
+def test_earned_certificate_only_on_threshold(app_client):
+    _set_pet(hatched=True, fed=19)
+    _give("energy_stone", 2)
+
+    r = app_client.post("/api/kid/pet/feed")
+    assert r.status_code == 200, r.text
+    assert r.json()["earned_certificate"]["key"] == "primary"
+
+    r = app_client.post("/api/kid/pet/feed")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["earned_certificate"] is None
+    assert body["fed_total"] == 21
+
+
 def test_feed_max_is_rejected(app_client):
     _set_pet(hatched=True, fed=80)
     r = app_client.post("/api/kid/pet/feed")
@@ -139,6 +194,13 @@ def test_restart_archives_pet_and_keeps_certificates(app_client):
             "VALUES (%s, %s, 'primary', %s)",
             (default_family_id(), default_child_id(), now),
         )
+    _give("energy_stone", 5)
+    r = app_client.post("/api/kid/gems/bonus", json={
+        "gems": 3,
+        "category": "classwork",
+        "client_token": "test-pet-restart-0001",
+    })
+    assert r.status_code == 200, r.text
 
     r = app_client.post("/api/kid/pet/restart")
     assert r.status_code == 200, r.text
@@ -146,6 +208,8 @@ def test_restart_archives_pet_and_keeps_certificates(app_client):
     assert body["status"] == "unclaimed"
     assert body["completed_count"] == 1
     assert body["certificates"][0]["key"] == "primary"
+    assert body["energy_stones"] == 5
+    assert body["gem_balance"] == 3
 
     with _conn() as conn:
         assert conn.execute("SELECT COUNT(*) AS n FROM kid_pet").fetchone()["n"] == 0
