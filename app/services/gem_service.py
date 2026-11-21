@@ -186,6 +186,8 @@ def grant_bonus(
 def revoke_bonus(ledger_id: int) -> dict[str, Any]:
     fam, kid = _scope(None, None)
     with _write_conn(None) as c:
+        # 与发放/购买共用孩子行锁, 避免撤销与扣款并发时余额读到旧值。
+        lock_child(c, fam, kid)
         row = c.execute(
             "SELECT reason FROM kid_gem_ledger "
             "WHERE id = %s AND family_id = %s AND child_id = %s FOR UPDATE",
