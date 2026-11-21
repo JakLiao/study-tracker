@@ -1,0 +1,198 @@
+"""学习宝石账本 (与星星账本完全独立)."""
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from typing import Any
+
+from ..db import get_conn
+from ..errors import (
+    AssignmentNotFoundError,
+    AssignmentNotDoneError,
+    GemEntryNotRevocableError,
+)
+from .kid_service import _scope, _write_conn, local_today
+
+MANUAL_LABELS = {
+    "classwork": "课堂作业优秀",
+    "quiz": "测验优秀",
+    "praise": "老师表扬",
+    "other": "其他",
+}
+LEDGER_LIMIT = 30
+
+
+def lock_child(conn, family_id: int, child_id: int) -> None:
+    """串行化同一孩子的宝石操作 (余额是 SUM, 没有可锁的账本行)."""
+    conn.execute(
+        "SELECT id FROM children WHERE id = %s AND family_id = %s FOR UPDATE",
+        (child_id, family_id),
+    )
+
+
+def balance_of(conn, family_id: int, child_id: int) -> int:
+    row = conn.execute(
+        "SELECT COALESCE(SUM(gems), 0) AS s FROM kid_gem_ledger "
+        "WHERE family_id = %s AND child_id = %s",
+        (family_id, child_id),
+    ).fetchone()
+    return int(row["s"] or 0)
+
+
+def earned_on(conn, family_id: int, child_id: int, day: date) -> int:
+    row = conn.execute(
+        "SELECT COALESCE(SUM(gems), 0) AS s FROM kid_gem_ledger "
+        "WHERE family_id = %s AND child_id = %s AND gems > 0 AND gem_date = %s",
+        (family_id, child_id, day),
+    ).fetchone()
+    return int(row["s"] or 0)
+
+
+def _ledger_rows(conn, family_id: int, child_id: int) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT g.id, g.gem_date, g.gems, g.reason, g.note, g.assignment_id, "
+        "       a.task_name, g.created_at "
+        "FROM kid_gem_ledger g "
+        "LEFT JOIN assignments a ON a.id = g.assignment_id "
+        "WHERE g.family_id = %s AND g.child_id = %s "
+        "ORDER BY g.gem_date DESC, g.id DESC LIMIT %s",
+        (family_id, child_id, LEDGER_LIMIT),
+    ).fetchall()
+    return [
+        {
+            "id": int(r["id"]),
+            "date": r["gem_date"],
+            "gems": int(r["gems"]),
+            "reason": r["reason"],
+            "note": r.get("note"),
+            "assignment_id": r["assignment_id"],
+            "task_name": r.get("task_name"),
+            "created_at": r["created_at"],
+        }
+        for r in rows
+    ]
+
+
+def get_gems(target: date | None = None) -> dict[str, Any]:
+    family_id, child_id = _scope(None, None)
+    day = target or local_today()
+    with get_conn() as conn:
+        return {
+            "balance": balance_of(conn, family_id, child_id),
+            "today_earned": earned_on(conn, family_id, child_id, day),
+            "ledger": _ledger_rows(conn, family_id, child_id),
+        }
+
+
+def award_plus(assignment_id: int) -> dict[str, Any]:
+    family_id, _ = _scope(None, None)
+    with _write_conn(None) as conn:
+        row = conn.execute(
+            "SELECT status, child_id FROM assignments "
+            "WHERE id = %s AND family_id = %s FOR UPDATE",
+            (assignment_id, family_id),
+        ).fetchone()
+        if not row:
+            raise AssignmentNotFoundError()
+        if row["status"] != "done":
+            raise AssignmentNotDoneError()
+        child_id = int(row["child_id"])
+        lock_child(conn, family_id, child_id)
+        cur = conn.execute(
+            "INSERT INTO kid_gem_ledger "
+            "(family_id, child_id, gem_date, gems, reason, assignment_id, note, created_at) "
+            "VALUES (%s, %s, %s, 1, 'earn_a_plus', %s, 'A+ 优秀', %s) "
+            "ON CONFLICT (assignment_id) WHERE assignment_id IS NOT NULL DO NOTHING "
+            "RETURNING id",
+            (family_id, child_id, local_today(), assignment_id, datetime.now(timezone.utc)),
+        )
+        granted = cur.fetchone() is not None
+        balance = balance_of(conn, family_id, child_id)
+    return {"assignment_id": assignment_id, "granted": granted, "balance": balance}
+
+
+def revoke_plus(assignment_id: int) -> dict[str, Any]:
+    family_id, _ = _scope(None, None)
+    with _write_conn(None) as conn:
+        row = conn.execute(
+            "SELECT child_id FROM assignments WHERE id = %s AND family_id = %s",
+            (assignment_id, family_id),
+        ).fetchone()
+        if not row:
+            raise AssignmentNotFoundError()
+        child_id = int(row["child_id"])
+        lock_child(conn, family_id, child_id)
+        conn.execute(
+            "DELETE FROM kid_gem_ledger "
+            "WHERE assignment_id = %s AND family_id = %s AND child_id = %s "
+            "AND reason = 'earn_a_plus'",
+            (assignment_id, family_id, child_id),
+        )
+        balance = balance_of(conn, family_id, child_id)
+    return {"assignment_id": assignment_id, "granted": False, "balance": balance}
+
+
+def revoke_assignment_gem(conn, *, assignment_id: int, family_id: int, child_id: int) -> int:
+    """撤销完成时删 A+ 行; 由 assignment_service 在同一事务里调用."""
+    cur = conn.execute(
+        "DELETE FROM kid_gem_ledger "
+        "WHERE assignment_id = %s AND family_id = %s AND child_id = %s "
+        "AND reason = 'earn_a_plus'",
+        (assignment_id, family_id, child_id),
+    )
+    return cur.rowcount
+
+
+def grant_bonus(
+    gems: int,
+    category: str,
+    note: str,
+    client_token: str,
+    *,
+    conn=None,
+    family_id: int | None = None,
+    child_id: int | None = None,
+) -> dict[str, Any]:
+    fam, kid = _scope(family_id, child_id)
+    amount = abs(int(gems))
+    label = MANUAL_LABELS.get(category, MANUAL_LABELS["other"])
+    text = label + (f" · {note.strip()}" if note.strip() else "")
+    with _write_conn(conn) as c:
+        lock_child(c, fam, kid)
+        cur = c.execute(
+            "INSERT INTO kid_gem_ledger "
+            "(family_id, child_id, gem_date, gems, reason, client_token, note, created_at) "
+            "VALUES (%s, %s, %s, %s, 'bonus_manual', %s, %s, %s) "
+            "ON CONFLICT (client_token) WHERE client_token IS NOT NULL DO NOTHING "
+            "RETURNING id",
+            (fam, kid, local_today(), amount, client_token, text,
+             datetime.now(timezone.utc)),
+        )
+        row = cur.fetchone()
+        if row is not None:
+            ledger_id = int(row["id"])
+            granted = True
+        else:
+            existing = c.execute(
+                "SELECT id FROM kid_gem_ledger "
+                "WHERE client_token = %s AND family_id = %s AND child_id = %s",
+                (client_token, fam, kid),
+            ).fetchone()
+            ledger_id = int(existing["id"]) if existing else None
+            granted = False
+        balance = balance_of(c, fam, kid)
+    return {"granted": granted, "balance": balance, "ledger_id": ledger_id}
+
+
+def revoke_bonus(ledger_id: int) -> dict[str, Any]:
+    fam, kid = _scope(None, None)
+    with _write_conn(None) as c:
+        row = c.execute(
+            "SELECT reason FROM kid_gem_ledger "
+            "WHERE id = %s AND family_id = %s AND child_id = %s FOR UPDATE",
+            (ledger_id, fam, kid),
+        ).fetchone()
+        if not row or row["reason"] != "bonus_manual":
+            raise GemEntryNotRevocableError()
+        c.execute("DELETE FROM kid_gem_ledger WHERE id = %s", (ledger_id,))
+        balance = balance_of(c, fam, kid)
+    return {"revoked": True, "balance": balance}
