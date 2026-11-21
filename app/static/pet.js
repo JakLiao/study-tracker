@@ -378,15 +378,20 @@ function _playGemAnimation(delta) {
 async function toggleAplus(item, btn) {
   btn.disabled = true;
   try {
+    let msg;
     if (item.a_plus) {
       await api('DELETE', `/kid/gems/a-plus/${item.id}`);
+      msg = '已撤销 A+';
     } else {
-      await api('POST', '/kid/gems/a-plus', { assignment_id: item.id });
+      const r = await api('POST', '/kid/gems/a-plus', { assignment_id: item.id });
+      msg = r.granted === false ? '这颗宝石已经发过了' : '已发 1 颗宝石';
     }
     item.a_plus = !item.a_plus;
     btn.classList.toggle('is-on', item.a_plus);
     btn.textContent = item.a_plus ? 'A+ 已评' : 'A+';
-    toast(item.a_plus ? '已发 1 颗宝石' : '已撤销 A+');
+    btn.setAttribute('aria-label', item.a_plus ? '撤销 A+' : '评 A+');
+    btn.title = item.a_plus ? '再点一次撤销' : '评 A+，发 1 颗宝石';
+    toast(msg);
   } catch (e) {
     toast(e.message);
   } finally {
@@ -466,11 +471,18 @@ function renderGemsPage(root) {
   root.querySelectorAll('[data-preset]').forEach(btn => {
     btn.addEventListener('click', () => {
       root.querySelector('input[name="gems"]').value = btn.dataset.preset;
+      // 数量变了就是另一笔意图, 换新的幂等键。
+      _gemToken = null;
     });
   });
-  root.querySelector('#gem-form').addEventListener('submit', (ev) => _submitGems(ev, root));
+  const form = root.querySelector('#gem-form');
+  // 表单内容一改就换新的幂等键: 否则超时后拿旧 token 改数量重试,
+  // 服务端会当成同一笔而丢掉新的数量。
+  form.addEventListener('input', () => { _gemToken = null; });
+  form.addEventListener('change', () => { _gemToken = null; });
+  form.addEventListener('submit', (ev) => _submitGems(ev, root));
   root.querySelectorAll('[data-revoke]').forEach(btn => {
-    btn.addEventListener('click', () => _revokeGem(btn.dataset.revoke));
+    btn.addEventListener('click', () => _revokeGem(btn.dataset.revoke, btn));
   });
 }
 
@@ -516,13 +528,15 @@ async function _submitGems(ev, root) {
   }
 }
 
-async function _revokeGem(ledgerId) {
+async function _revokeGem(ledgerId, btn) {
   if (!confirm('撤销后这颗宝石会从账本里删掉，余额可能变成负数。确定吗？')) return;
+  if (btn) btn.disabled = true;
   try {
     await api('DELETE', `/kid/gems/bonus/${ledgerId}`);
     toast('已撤销');
     await loadGemsPage();
   } catch (e) {
+    if (btn) btn.disabled = false;
     toast(e.message);
   }
 }
