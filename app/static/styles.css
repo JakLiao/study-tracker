@@ -4315,7 +4315,6 @@ footer { padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px))
 }
 [data-role="kid"] .kid-hero__line,
 [data-role="kid"] .kid-card__name,
-[data-role="kid"] .kid-card__subject,
 [data-role="kid"] .kid-section,
 [data-role="kid"] .kid-report__comment,
 [data-role="kid"] .kid-empty__text {
@@ -4458,10 +4457,21 @@ footer { padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px))
   gap: var(--space-2);
   margin-top: 1px;
 }
-.kid-card__subject {
+/* 科目标签: 与家长端的 .subject-tag 同一套实底色 (语文红 / 数学蓝 /
+   英语绿), 孩子端把字号与内边距放大一档 —— 已完成卡的左侧色条会变成
+   状态绿, 若科目只剩一行灰字, 翻下来就看不出这是哪一科。 */
+.kid-card__tag {
+  display: inline-block;
+  max-width: 11em;           /* 培训/习惯标签显示项目名, 过长时截断, 不挤掉预估 */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
   font-size: var(--fs-sm);
   font-weight: 700;
-  color: var(--ink-2);
+  letter-spacing: .04em;
+  line-height: 1.5;
 }
 .kid-card__est {
   font-size: var(--fs-cap);

@@ -309,7 +309,7 @@ function renderKidCard(item, refresh, isToday = true) {
     <div class="kid-card__main">
       <div class="kid-card__name">${escapeAttr(item.task_name)}</div>
       <div class="kid-card__top">
-        <span class="kid-card__subject">${escapeAttr(kidSubjectText(item))}</span>
+        <span class="subject-tag kid-card__tag ${kidSubjectClass(item)}">${escapeAttr(kidSubjectText(item))}</span>
         <span class="kid-card__est">${item.est_minutes != null ? `约 ${item.est_minutes} 分钟` : ''}</span>
       </div>
     </div>
