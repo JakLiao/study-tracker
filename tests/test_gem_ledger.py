@@ -111,17 +111,28 @@ def test_revert_status_removes_a_plus_gem(app_client):
 
 def test_board_exposes_a_plus_flag(app_client):
     aid = _add(app_client, status="done")
+    other_aid = _add(app_client, task_name="数学口算")
     app_client.post("/api/kid/gems/a-plus", json={"assignment_id": aid})
 
-    r = app_client.get("/api/board/today")
+    def _board_items() -> list[dict]:
+        r = app_client.get("/api/board/today")
+        assert r.status_code == 200, r.text
+        items: list[dict] = []
+        for group in r.json().get("by_subject", {}).values():
+            items.extend(group)
+        for group in r.json().get("by_kind", {}).values():
+            items.extend(group)
+        return items
+
+    # 只有被评 A+ 的那条为 True, 同一天的另一条必须为 False.
+    items = _board_items()
+    assert next(i for i in items if i["id"] == aid)["a_plus"] is True
+    assert next(i for i in items if i["id"] == other_aid)["a_plus"] is False
+
+    # 撤销完成 -> 看板上的 A+ 标记同步回落.
+    r = app_client.patch(f"/api/assignments/{aid}/status", json={"status": "todo"})
     assert r.status_code == 200, r.text
-    items = []
-    for group in r.json().get("by_subject", {}).values():
-        items.extend(group)
-    for group in r.json().get("by_kind", {}).values():
-        items.extend(group)
-    target = next(i for i in items if i["id"] == aid)
-    assert target["a_plus"] is True
+    assert next(i for i in _board_items() if i["id"] == aid)["a_plus"] is False
 
 
 def test_a_plus_row_cannot_be_revoked_via_bonus(app_client):
