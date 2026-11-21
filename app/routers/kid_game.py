@@ -13,8 +13,10 @@ from ..models import (
     GemGrantResponse,
     GemRevokeResponse,
     KidGemsResponse,
+    KidPetResponse,
+    PetFeedResponse,
 )
-from ..services import gem_service
+from ..services import gem_service, pet_service
 
 router = APIRouter(prefix="/api", tags=["kid-game"])
 
@@ -52,3 +54,23 @@ def grant_bonus(body: GemGrantRequest) -> GemGrantResponse:
 @router.delete("/kid/gems/bonus/{ledger_id}", response_model=GemRevokeResponse)
 def revoke_bonus(ledger_id: int) -> GemRevokeResponse:
     return GemRevokeResponse.model_validate(gem_service.revoke_bonus(ledger_id))
+
+
+@router.get("/kid/pet", response_model=KidPetResponse)
+def get_pet() -> KidPetResponse:
+    return KidPetResponse.model_validate(pet_service.get_pet())
+
+
+@router.post("/kid/pet/feed", response_model=PetFeedResponse)
+def feed_pet() -> PetFeedResponse:
+    return PetFeedResponse.model_validate(pet_service.feed())
+
+
+@router.post("/kid/pet/hatch", response_model=KidPetResponse)
+def hatch_pet() -> KidPetResponse:
+    return KidPetResponse.model_validate(pet_service.hatch())
+
+
+@router.post("/kid/pet/restart", response_model=KidPetResponse)
+def restart_pet() -> KidPetResponse:
+    return KidPetResponse.model_validate(pet_service.restart())
