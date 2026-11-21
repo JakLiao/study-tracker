@@ -393,3 +393,136 @@ async function toggleAplus(item, btn) {
     btn.disabled = false;
   }
 }
+
+/* ====== 家长端「宝石」页 ====== */
+let _gemToken = null;
+let _gemData = null;
+
+function _newGemToken() {
+  if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+    return window.crypto.randomUUID();
+  }
+  return 'g-' + Date.now() + '-' + Math.random().toString(16).slice(2);
+}
+
+async function loadGemsPage() {
+  const root = document.getElementById('view-gems');
+  if (!root) return;
+  root.innerHTML = '<p class="muted">正在数宝石…</p>';
+  try {
+    _gemData = await api('GET', '/kid/gems');
+    renderGemsPage(root);
+  } catch (e) {
+    root.innerHTML = `<p class="muted">宝石账本打不开：${escapeAttr(e.message)}</p>`;
+  }
+}
+
+function renderGemsPage(root) {
+  const data = _gemData;
+  root.innerHTML = `
+    <div class="gem-page">
+      <header class="gem-head">
+        <div>
+          <h2>学习宝石</h2>
+          <p class="muted">A+ 发 1 颗；课堂、测验、表扬可以一次发多颗。</p>
+        </div>
+        <div class="gem-balance">
+          ${_petImg(PET_ASSET + '/gems/gem.webp', '宝石', 'gem-ico')}
+          <strong>${data.balance}</strong>
+          <span>今日 +${data.today_earned}</span>
+        </div>
+      </header>
+      <form class="gem-form" id="gem-form">
+        <div class="gem-form__row">
+          <label>数量
+            <input name="gems" type="number" min="1" max="20" value="1" required>
+          </label>
+          <div class="gem-presets">
+            <button type="button" data-preset="1">1</button>
+            <button type="button" data-preset="2">2</button>
+            <button type="button" data-preset="3">3</button>
+            <button type="button" data-preset="5">5</button>
+          </div>
+        </div>
+        <label>事由
+          <select name="category">
+            <option value="classwork">课堂作业优秀</option>
+            <option value="quiz">测验优秀</option>
+            <option value="praise">老师表扬</option>
+            <option value="other">其他</option>
+          </select>
+        </label>
+        <label>备注（可不填）
+          <input name="note" maxlength="30" placeholder="例如：主动复习了错题">
+        </label>
+        <button type="submit" class="primary">发宝石</button>
+      </form>
+      <div class="gem-ledger">
+        <h3>最近记录</h3>
+        ${data.ledger.length ? data.ledger.map(_gemRowHtml).join('') : '<p class="muted">还没有宝石记录。</p>'}
+      </div>
+    </div>`;
+
+  root.querySelectorAll('[data-preset]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      root.querySelector('input[name="gems"]').value = btn.dataset.preset;
+    });
+  });
+  root.querySelector('#gem-form').addEventListener('submit', (ev) => _submitGems(ev, root));
+  root.querySelectorAll('[data-revoke]').forEach(btn => {
+    btn.addEventListener('click', () => _revokeGem(btn.dataset.revoke));
+  });
+}
+
+function _gemRowHtml(row) {
+  let label = row.note || row.reason;
+  if (row.reason === 'earn_a_plus') label = `A+ · ${row.task_name || '作业'}`;
+  const revoke = row.reason === 'bonus_manual'
+    ? `<button type="button" class="gem-revoke" data-revoke="${row.id}">撤销</button>` : '';
+  const cls = row.gems > 0 ? 'is-plus' : 'is-spend';
+  return `
+    <div class="gem-row ${cls}">
+      <span class="gem-row__date">${String(row.date).slice(5)}</span>
+      <span class="gem-row__label">${escapeAttr(label)}</span>
+      <strong>${row.gems > 0 ? '+' : ''}${row.gems}</strong>
+      ${revoke}
+    </div>`;
+}
+
+async function _submitGems(ev, root) {
+  ev.preventDefault();
+  const form = ev.currentTarget;
+  const btn = form.querySelector('button[type="submit"]');
+  const gems = Number(form.querySelector('input[name="gems"]').value);
+  if (!Number.isInteger(gems) || gems < 1 || gems > 20) {
+    toast('一次发 1~20 颗');
+    return;
+  }
+  if (!_gemToken) _gemToken = _newGemToken();
+  btn.disabled = true;
+  try {
+    const r = await api('POST', '/kid/gems/bonus', {
+      gems,
+      category: form.querySelector('select[name="category"]').value,
+      note: form.querySelector('input[name="note"]').value.trim(),
+      client_token: _gemToken,
+    });
+    _gemToken = null;
+    toast(r.granted ? `已发 ${gems} 颗宝石` : '这次已经记过了');
+    await loadGemsPage();
+  } catch (e) {
+    toast(e.message);
+    btn.disabled = false;
+  }
+}
+
+async function _revokeGem(ledgerId) {
+  if (!confirm('撤销后这颗宝石会从账本里删掉，余额可能变成负数。确定吗？')) return;
+  try {
+    await api('DELETE', `/kid/gems/bonus/${ledgerId}`);
+    toast('已撤销');
+    await loadGemsPage();
+  } catch (e) {
+    toast(e.message);
+  }
+}

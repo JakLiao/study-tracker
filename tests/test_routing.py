@@ -24,7 +24,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
-TABS = ["board", "entry", "list", "review", "settings", "pet"]
+TABS = ["board", "entry", "list", "review", "settings", "pet", "gems"]
 
 
 @pytest.fixture(scope="module")

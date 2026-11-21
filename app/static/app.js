@@ -301,7 +301,7 @@ const ROLE_KID = 'kid';
 const KID_TABS = ['board', 'list', 'review', 'pet'];
 // 两个角色共用同一套 Tab 键, 只是标签与内容不同。
 const TAB_LABELS = {
-  parent: { board: '今日', list: '日历', review: '复盘' },
+  parent: { board: '今日', list: '日历', review: '复盘', gems: '宝石' },
   kid: { board: '今日', list: '日历', review: '成绩单', pet: '灵宠' },
 };
 
@@ -409,7 +409,7 @@ function applyEyecare(on) {
 //
 // 复盘页原名 weekly (2026-10-30 改名 review): 该页除按周外还提供
 // "本月", 名字里带 weekly 已与内容不符。
-const TABS = ['board', 'entry', 'list', 'week', 'review', 'settings', 'pet'];
+const TABS = ['board', 'entry', 'list', 'week', 'review', 'settings', 'pet', 'gems'];
 const DEFAULT_TAB = 'board';
 // 当前所在的 Tab。角色切换后要按它重画, 所以得记着。
 let _activeTab = DEFAULT_TAB;
@@ -515,6 +515,7 @@ function switchTab(name, opts) {
   if (tab === 'review') setReviewPeriod(_reviewPeriod);
   if (tab === 'settings') loadSettings();
   if (tab === 'pet' && typeof loadPetPage === 'function') loadPetPage();
+  if (tab === 'gems' && typeof loadGemsPage === 'function') loadGemsPage();
 }
 document.querySelectorAll('#tabs button').forEach(btn => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
@@ -1585,6 +1586,14 @@ function renderAssignment(item, withStatus, onChange, focusActualFor) {
       } catch (e) { b.disabled = false; toast('操作失败: ' + e.message); }
     });
     actions.appendChild(b);
+    const aplus = el(
+      `<button class="status-btn aplus${item.a_plus ? ' is-on' : ''}" ` +
+      `aria-label="${item.a_plus ? '撤销 A+' : '评 A+'}" ` +
+      `title="${item.a_plus ? '再点一次撤销' : '评 A+，发 1 颗宝石'}">` +
+      `${item.a_plus ? 'A+ 已评' : 'A+'}</button>`
+    );
+    aplus.addEventListener('click', () => toggleAplus(item, aplus));
+    actions.appendChild(aplus);
   }
   // 今天不做: 未收尾的项才需要; 已跳过的项给"撤销"
   if (item.status === 'todo' || item.status === 'doing') {

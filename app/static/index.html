@@ -145,6 +145,14 @@
         <circle cx="14.8" cy="12" r=".9" fill="currentColor" />
       </symbol>
 
+      <!-- 宝石: 切面钻石 -->
+      <symbol id="i-tab-gem" viewBox="0 0 24 24">
+        <path d="M7 4h10l3 5-8 11L4 9l3-5z" fill="none" stroke="currentColor"
+              stroke-width="1.8" stroke-linejoin="round" />
+        <path d="M4 9h16M9 4l3 5 3-5M12 9v11" fill="none" stroke="currentColor"
+              stroke-width="1.2" stroke-linejoin="round" />
+      </symbol>
+
       <!-- 补用时: 沙漏 (2026-10-12 密度优化新增) -->
       <symbol id="i-clock" viewBox="0 0 24 24">
         <path d="M7 3.4h10M7 20.6h10" fill="none" stroke="currentColor"
@@ -213,6 +221,7 @@
       <button data-tab="list" role="tab" aria-selected="false"><svg class="tab-ico" aria-hidden="true"><use href="#i-tab-calendar"></use></svg><span>日历</span></button>
       <button data-tab="review" role="tab" aria-selected="false"><svg class="tab-ico" aria-hidden="true"><use href="#i-tab-review"></use></svg><span>复盘</span></button>
       <button data-tab="pet" data-role-tab="kid" role="tab" aria-selected="false" style="display:none"><svg class="tab-ico" aria-hidden="true"><use href="#i-tab-pet"></use></svg><span>灵宠</span></button>
+      <button data-tab="gems" data-role-tab="parent" role="tab" aria-selected="false" style="display:none"><svg class="tab-ico" aria-hidden="true"><use href="#i-tab-gem"></use></svg><span>宝石</span></button>
       <button data-tab="entry" class="tab-utility" role="tab" aria-selected="false" style="display:none">登记</button>
       <button data-tab="week" class="tab-utility" role="tab" aria-selected="false" style="display:none">周计划</button>
       <button data-tab="settings" class="tab-utility" role="tab" aria-selected="false" style="display:none">设置</button>
@@ -441,6 +450,8 @@
     </section>
 
     <section id="view-pet" class="view" role="tabpanel"></section>
+
+    <section id="view-gems" class="view" role="tabpanel"></section>
 
     <!-- ====== 设置 ====== -->
     <section id="view-settings" class="view" role="tabpanel">
