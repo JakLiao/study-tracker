@@ -30,7 +30,7 @@ from ..models import (
     _as_datetime,
     row_to_assignment_dto,
 )
-from . import kid_service
+from . import gem_service, kid_service
 from .normalize import dedup_fingerprint, normalize_task_name
 from .project_service import project_exists
 from .tenant import default_family_id, ensure_default_family_child
@@ -300,7 +300,11 @@ def quick_add(req: QuickAddRequest) -> dict:
 # 项目名随作业一起返回, 前端才能显示"钢琴 · 曲目练习"而不必再查一次项目表。
 # LEFT JOIN 而不是 INNER JOIN: 学科作业没有项目, 用 INNER 会把它们整批漏掉。
 _ASSIGNMENT_WITH_PROJECT = (
-    "SELECT a.*, p.name AS project_name "
+    "SELECT a.*, p.name AS project_name, "
+    "       EXISTS ("
+    "           SELECT 1 FROM kid_gem_ledger g "
+    "           WHERE g.assignment_id = a.id AND g.reason = 'earn_a_plus'"
+    "       ) AS a_plus "
     "FROM assignments a LEFT JOIN projects p ON p.id = a.project_id "
 )
 
@@ -556,6 +560,13 @@ def update_status(assignment_id: int, new_status: str) -> dict:
                 old_status=old_status,
                 new_status=new_status,
             )
+            if old_status == "done" and new_status != "done":
+                gem_service.revoke_assignment_gem(
+                    conn,
+                    assignment_id=assignment_id,
+                    family_id=family_id,
+                    child_id=int(row["child_id"]),
+                )
             conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")

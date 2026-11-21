@@ -98,6 +98,44 @@ def test_manual_bonus_is_idempotent_by_client_token(app_client):
     assert body["ledger"][0]["note"] == "课堂作业优秀 · 主动复习"
 
 
+def test_revert_status_removes_a_plus_gem(app_client):
+    aid = _add(app_client, status="done")
+    app_client.post("/api/kid/gems/a-plus", json={"assignment_id": aid})
+    assert _gems(app_client)["balance"] == 1
+
+    r = app_client.patch(f"/api/assignments/{aid}/status", json={"status": "todo"})
+    assert r.status_code == 200, r.text
+    assert _gems(app_client)["balance"] == 0
+    assert _gems(app_client)["ledger"] == []
+
+
+def test_board_exposes_a_plus_flag(app_client):
+    aid = _add(app_client, status="done")
+    app_client.post("/api/kid/gems/a-plus", json={"assignment_id": aid})
+
+    r = app_client.get("/api/board/today")
+    assert r.status_code == 200, r.text
+    items = []
+    for group in r.json().get("by_subject", {}).values():
+        items.extend(group)
+    for group in r.json().get("by_kind", {}).values():
+        items.extend(group)
+    target = next(i for i in items if i["id"] == aid)
+    assert target["a_plus"] is True
+
+
+def test_a_plus_row_cannot_be_revoked_via_bonus(app_client):
+    """A+ 行只能回作业行撤销, 不能走手动发放的撤销接口."""
+    aid = _add(app_client, status="done")
+    app_client.post("/api/kid/gems/a-plus", json={"assignment_id": aid})
+    ledger_id = _gems(app_client)["ledger"][0]["id"]
+
+    r = app_client.delete(f"/api/kid/gems/bonus/{ledger_id}")
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4029"
+    assert _gems(app_client)["balance"] == 1
+
+
 def test_revoke_manual_bonus(app_client):
     r = app_client.post("/api/kid/gems/bonus", json={
         "gems": 3, "category": "praise", "client_token": "tok-test-0002",
