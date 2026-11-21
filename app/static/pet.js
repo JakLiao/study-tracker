@@ -83,7 +83,7 @@ function _petHtml() {
       <div class="pet-stage">
         <div class="pet-art pet-art--empty">?</div>
         <h3>还没有神宠</h3>
-        <p class="muted">先买一颗神蛋，小家伙才会来</p>
+        <p class="muted">先买一颗神秘蛋，小家伙才会来</p>
         <button class="primary" data-go="shop">去神秘商人</button>
       </div>
       ${_certWallHtml()}`;
@@ -94,9 +94,9 @@ function _petHtml() {
       : '<button class="primary" data-go="shop">去兑换创世雷</button>';
     return `
       <div class="pet-stage">
-        ${_petImg(PET_ASSET + '/pets/fox/egg_stage_0.webp', '神蛋', 'pet-art')}
-        <h3>神蛋</h3>
-        <p class="muted">${p.has_thunder ? '雷已经握在手里，随时可以劈开' : '只差一道创世雷'}</p>
+        ${_petImg(PET_ASSET + '/pets/fox/egg_stage_0.webp', '神秘蛋', 'pet-art')}
+        <h3>神秘蛋</h3>
+        <p class="muted">${p.has_thunder ? '雷已经握在手里，随时可以劈开' : '还差一道创世雷，神秘蛋就要破壳啦'}</p>
         ${btn}
       </div>
       ${_certWallHtml()}`;
@@ -245,7 +245,17 @@ async function _buyItem(key, btn) {
   const item = (_shopData.items || []).find(i => i.key === key);
   if (!item) return;
   const qty = Number(btn.dataset.qty || 1);
-  if (key !== 'energy_stone' && !confirm(`兑换${item.name}要 ${item.price_gems} 颗宝石，确定吗？`)) return;
+  const cost = item.price_gems * qty;
+  if (key !== 'energy_stone') {
+    const ok = await confirmDialog({
+      title: '兑换确认',
+      leadHtml: `用 <b class="confirm-strong">${cost}</b> 颗宝石，换走 <b class="confirm-strong">${escapeAttr(item.name)}</b>？`,
+      artHtml: _petImg(`${PET_ASSET}/items/${key}.webp`, item.name, 'confirm-art__img'),
+      note: `兑换后还剩 ${_shopData.gem_balance - cost} 颗宝石。`,
+      okText: '兑换',
+    });
+    if (!ok) return;
+  }
   btn.disabled = true;
   try {
     const r = await api('POST', '/kid/shop/buy', { item_key: key, quantity: qty });
@@ -261,13 +271,20 @@ async function _buyItem(key, btn) {
 }
 
 async function _restartPet(btn) {
-  if (!confirm('上一只会回到星海，能量石和证书都留着；下一只要重新买神蛋和创世雷。确定吗？')) return;
+  const ok = await confirmDialog({
+    title: '送它回星海',
+    lead: '这一只小狐狸会回到星海，下一只从神秘蛋重新开始。',
+    note: '能量石和证书都留着，只是新的一只要重新买神秘蛋和创世雷。',
+    okText: '重新开始',
+    danger: true,
+  });
+  if (!ok) return;
   if (btn) btn.disabled = true;
   try {
     await api('POST', '/kid/pet/restart');
     _petPane = 'pet';
     await _reloadPetData();
-    toast('新的神蛋在等你');
+    toast('新的神秘蛋在等你');
   } catch (e) {
     toast(e.message);
     if (btn) btn.disabled = false;
@@ -280,10 +297,10 @@ function _openHatch() {
       <div class="hatch-card">
         <button type="button" class="pet-overlay__close" aria-label="关闭">×</button>
         <div class="hatch-stage">
-          ${_petImg(PET_ASSET + '/pets/fox/egg_ready.webp', '发光的神蛋', 'hatch-egg')}
-          <h3>神蛋在发光</h3>
+          ${_petImg(PET_ASSET + '/pets/fox/egg_ready.webp', '发光的神秘蛋', 'hatch-egg')}
+          <h3>神秘蛋在发光</h3>
           <p class="muted">把创世雷倒向它</p>
-          <button class="primary" data-hatch-go="1">劈开神蛋</button>
+          <button class="primary" data-hatch-go="1">劈开神秘蛋</button>
         </div>
       </div>
     </div>`);
@@ -309,22 +326,33 @@ function _openHatch() {
     } catch (e) {
       toast(e.message);
       btn.disabled = false;
-      btn.textContent = '劈开神蛋';
+      btn.textContent = '劈开神秘蛋';
     }
   });
 }
 
 function _showCertificate(cert) {
+  const meta = CERT_META.find(m => m.key === cert.key);
+  const fullName = cert.name || (meta && meta.name) || '';
+  const stage = String(fullName).replace(/毕业证书$/, '').trim() || '九尾';
   const overlay = el(`
-    <div class="pet-overlay">
+    <div class="pet-overlay cert-overlay">
       <div class="cert-modal">
-        <div class="cert-paper">
-          <span class="cert-paper__school">九尾狐学院</span>
-          <h3>${escapeAttr(cert.name)}</h3>
-          <p>恭喜你陪它走到这里</p>
-          <p class="cert-paper__date">${_gemDate(cert.earned_at)}</p>
+        <div class="cert-sheet">
+          <div class="cert-body">
+            <div class="cert-copy">
+              <p class="cert-eyebrow">兹 证 明</p>
+              <p class="cert-stage">${escapeAttr(stage)}</p>
+              <p class="cert-line">已完成本阶段的九尾修行</p>
+              <p class="cert-blessing">恭喜你陪它走到这里</p>
+            </div>
+            <div class="cert-meta">
+              <span class="cert-date">${_gemDate(cert.earned_at)}</span>
+              <span class="cert-seal" aria-hidden="true">九尾狐<br>学院</span>
+            </div>
+          </div>
         </div>
-        <button class="primary" data-cert-done="1">收下证书</button>
+        <button class="primary cert-cta" data-cert-done="1">珍藏这份纪念</button>
       </div>
     </div>`);
   document.body.appendChild(overlay);
@@ -580,7 +608,13 @@ async function _submitGems(ev, root) {
 }
 
 async function _revokeGem(ledgerId, btn) {
-  if (!confirm('撤销后这颗宝石会从账本里删掉，余额可能变成负数。确定吗？')) return;
+  const ok = await confirmDialog({
+    title: '撤销这笔宝石',
+    lead: '这笔记录会从宝石账本里删掉，余额可能变成负数。',
+    okText: '撤销',
+    danger: true,
+  });
+  if (!ok) return;
   if (btn) btn.disabled = true;
   try {
     await api('DELETE', `/kid/gems/bonus/${ledgerId}`);

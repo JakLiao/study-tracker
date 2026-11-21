@@ -158,7 +158,7 @@ class AssignmentNotDoneError(AppError):
 
 class PetNotClaimedError(AppError):
     code = "4022"
-    default_message = "先去神秘商人买一颗神蛋吧"
+    default_message = "先去神秘商人买一颗神秘蛋吧"
 
 
 class InsufficientGemsError(AppError):
@@ -178,7 +178,7 @@ class PetMaxedError(AppError):
 
 class EggNotHatchedError(AppError):
     code = "4026"
-    default_message = "神蛋要先劈开, 才能喂能量石"
+    default_message = "神秘蛋要先劈开, 才能喂能量石"
 
 
 class UnknownShopItemError(AppError):
@@ -193,7 +193,7 @@ class GemEntryNotRevocableError(AppError):
 
 class GenesisThunderRequiredError(AppError):
     code = "4030"
-    default_message = "还需要一枚创世雷才能劈开神蛋"
+    default_message = "还需要一枚创世雷才能劈开神秘蛋"
 
 
 class PurchaseLimitError(AppError):

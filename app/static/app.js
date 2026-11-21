@@ -2133,17 +2133,20 @@ function closeModal(result = CANCELLED) {
 // 原生弹窗由浏览器绘制, 完全脱离页面样式: 在这套奶油色调里是一块突兀的
 // 系统灰, 按钮顺序还随平台变, 且无法做任何防误触处理。放进自己的弹窗后
 // 才做得到"红色实心删除键 + 默认焦点落在取消 + 回车不直接删"。
-function confirmDialog({ title, lead, target = '', subject = '', note = '', okText = '确定', danger = false, iconHtml = '' }) {
+// artHtml / leadHtml 供调用方自己拼可信 HTML: 商店兑换需要在文案里加粗
+// 物品名与宝石数、并在最上方展示商品大图; 其余调用仍走 escapeAttr 转义。
+function confirmDialog({ title, lead, target = '', subject = '', note = '', okText = '确定', danger = false, iconHtml = '', artHtml = '', leadHtml = '' }) {
   // 已有弹窗在等确认时, 忽略重复点击: 否则第二次点击会覆盖 _modalCloser,
   // 第一个 Promise 再无人结算, 调用方的 await 就永久挂起了。
   if (_modalCloser) return Promise.resolve(false);
   const m = document.getElementById('modal');
   document.getElementById('modal-title').textContent = title;
   document.getElementById('modal-content').innerHTML = `
+    ${artHtml ? `<div class="confirm-art">${artHtml}</div>` : ''}
     <div class="confirm-body${danger ? ' danger' : ''}">
-      <div class="confirm-icon" aria-hidden="true">${iconHtml || '⚠'}</div>
+      ${artHtml ? '' : `<div class="confirm-icon" aria-hidden="true">${iconHtml || '⚠'}</div>`}
       <div class="confirm-text">
-        <p class="confirm-lead">${escapeAttr(lead)}</p>
+        <p class="confirm-lead">${leadHtml || escapeAttr(lead)}</p>
         ${target ? `<p class="confirm-target">${subject ? `<span class="subject-tag ${escapeAttr(subject)}">${escapeAttr(subject)}</span>` : ''}<span>${escapeAttr(target)}</span></p>` : ''}
         ${note ? `<p class="confirm-note">${escapeAttr(note)}</p>` : ''}
       </div>

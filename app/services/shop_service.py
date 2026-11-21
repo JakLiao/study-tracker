@@ -21,14 +21,14 @@ SHOP_ITEMS: dict[str, dict[str, Any]] = {
         "max_owned": None,
     },
     "divine_egg": {
-        "name": "神蛋",
+        "name": "神秘蛋",
         "desc": "灵宠的起点，一只孩子只能持有一颗",
         "price_gems": 10,
         "max_owned": 1,
     },
     "genesis_thunder": {
         "name": "创世雷",
-        "desc": "劈开神蛋，让一尾狐狸来到身边",
+        "desc": "劈开神秘蛋，让一尾狐狸来到身边",
         "price_gems": 10,
         "max_owned": 1,
     },

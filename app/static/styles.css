@@ -1640,6 +1640,28 @@ tr.is-optional .muted {
   font-size: var(--fs-caption);
   color: var(--text-3);
 }
+/* ===== 17a-1. 确认弹窗大图与关键值强调 (2026-11-21) =====
+   商店兑换前要再展示一次商品图, 并把宝石数/物品名从正文里挑出来加重 ——
+   兑换是花掉稀缺资源, 先看清"换什么、花多少"再按确认。 */
+.confirm-art {
+  width: 168px;
+  margin: 0 auto var(--space-4);
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  background: radial-gradient(circle at 50% 45%, var(--accent-t) 0%, var(--surface-2) 78%);
+}
+.confirm-art img {
+  display: block;
+  width: 136px;
+  height: 136px;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 12px rgba(120, 80, 20, 0.18));
+}
+.confirm-lead .confirm-strong {
+  font-size: 1.16em;
+  font-weight: 700;
+  color: #B8791E;
+}
 
 /* 危险确认键: 实心红而非描边红。行内的「删除」用描边(低频、弱),
    而弹窗里这一步是最终决定 —— 描边红会和旁边的取消键糊在一起,

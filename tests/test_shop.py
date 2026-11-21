@@ -1,4 +1,4 @@
-"""神秘商人: 三件商品、余额扣减、神蛋/创世雷限购."""
+"""神秘商人: 三件商品、余额扣减、神秘蛋/创世雷限购."""
 from __future__ import annotations
 
 import uuid
