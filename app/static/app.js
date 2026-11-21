@@ -2141,7 +2141,7 @@ function confirmDialog({ title, lead, target = '', subject = '', note = '', okTe
   document.getElementById('modal-title').textContent = title;
   document.getElementById('modal-content').innerHTML = `
     <div class="confirm-body${danger ? ' danger' : ''}">
-      <div class="confirm-icon" aria-hidden="true">⚠</div>
+      <div class="confirm-icon" aria-hidden="true">${iconHtml || '⚠'}</div>
       <div class="confirm-text">
         <p class="confirm-lead">${escapeAttr(lead)}</p>
         ${target ? `<p class="confirm-target">${subject ? `<span class="subject-tag ${escapeAttr(subject)}">${escapeAttr(subject)}</span>` : ''}<span>${escapeAttr(target)}</span></p>` : ''}

@@ -438,7 +438,7 @@ function renderGemsPage(root) {
           <p class="muted">A+ 发 1 颗；课堂、测验、表扬可以一次发多颗。</p>
         </div>
         <div class="gem-balance">
-          ${_petImg(PET_ASSET + '/gems/gem.webp', '宝石', 'gem-ico')}
+          ${_petImg(PET_ASSET + '/gems/gem.svg', '宝石', 'gem-ico')}
           <strong>${data.balance}</strong>
           <span>今日 +${data.today_earned}</span>
         </div>
