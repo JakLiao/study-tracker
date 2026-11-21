@@ -88,7 +88,7 @@
 - 入口：家长端「宝石」页，不依赖任何作业。
 - 数量：整数 `1–20`，一次可以发多颗；默认 1。
 - 事由：快捷选项「课堂作业优秀 / 测验优秀 / 老师表扬 / 其他」，选中后填入备注；
-  备注最终写进账本的 `note`，上限 40 字，也可以自己改。
+  备注最终写进账本的 `note`，上限 30 字，也可以自己改。
 - 记账：`reason = bonus_manual`，`assignment_id` 为空，`note` 存事由。
 - 防重：**每次提交前**生成一个新的 `client_token`（UUID）；同一次提交因网络失败重试时
   复用同一个 token，成功后立即轮换。服务端按 token 去重，重复提交返回当前余额，不重复记账。
@@ -292,10 +292,10 @@ CREATE TABLE IF NOT EXISTS kid_item_inventory (
 
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
-| GET | `/api/kid/gems` | `?date=YYYY-MM-DD` 可选 | `{balance, today_earned, ledger[]}`，`ledger` 每项为 `{id, gem_date, gems, reason, note, assignment_id, task_name}`，按时间倒序取最近 30 条 |
+| GET | `/api/kid/gems` | `?date=YYYY-MM-DD` 可选 | `{balance, today_earned, ledger[]}`，`ledger` 每项为 `{id, date, gems, reason, note, assignment_id, task_name}`，按时间倒序取最近 30 条 |
 | POST | `/api/kid/gems/a-plus` | `{assignment_id}` | `{assignment_id, granted, balance}` |
 | DELETE | `/api/kid/gems/a-plus/{assignment_id}` | — | `{assignment_id, granted:false, balance}` |
-| POST | `/api/kid/gems/bonus` | `{gems:1~20, note?:≤40字, client_token}` | `{granted, balance, ledger_id}` |
+| POST | `/api/kid/gems/bonus` | `{gems:1~20, note?:≤30字, client_token}` | `{granted, balance, ledger_id}` |
 | DELETE | `/api/kid/gems/bonus/{ledger_id}` | — | `{revoked:true, balance}`；只允许 `reason=bonus_manual` 的行 |
 | GET | `/api/kid/pet` | — | 见下 |
 | POST | `/api/kid/pet/feed` | — | 同 GET 结构，另带 `earned_certificate`（未获得为 null） |
