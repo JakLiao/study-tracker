@@ -57,6 +57,7 @@ function renderPetPage(root) {
       <div class="pet-switch">
         <button type="button" data-pet-pane="pet" class="${_petPane === 'pet' ? 'is-active' : ''}">我的灵宠</button>
         <button type="button" data-pet-pane="shop" class="${_petPane === 'shop' ? 'is-active' : ''}">神秘商人</button>
+        <button type="button" data-pet-pane="certs" class="${_petPane === 'certs' ? 'is-active' : ''}">证书墙</button>
       </div>
       <div class="pet-body"></div>
     </div>`;
@@ -71,9 +72,18 @@ function renderPetPage(root) {
 
 function _renderPetBody(box) {
   if (!box) return;
-  box.innerHTML = _petPane === 'shop' ? _shopHtml() : _petHtml();
-  if (_petPane === 'shop') _bindShop(box);
-  else _bindPet(box);
+  if (_petPane === 'shop') {
+    box.innerHTML = _shopHtml();
+    _bindShop(box);
+    return;
+  }
+  if (_petPane === 'certs') {
+    box.innerHTML = _certWallHtml();
+    _bindCerts(box);
+    return;
+  }
+  box.innerHTML = _petHtml();
+  _bindPet(box);
 }
 
 function _petHtml() {
@@ -85,8 +95,7 @@ function _petHtml() {
         <h3>还没有神宠</h3>
         <p class="muted">先买一颗神秘蛋，小家伙才会来</p>
         <button class="primary" data-go="shop">去神秘商人</button>
-      </div>
-      ${_certWallHtml()}`;
+      </div>`;
   }
   if (p.status === 'egg') {
     const btn = p.has_thunder
@@ -98,8 +107,7 @@ function _petHtml() {
         <h3>神秘蛋</h3>
         <p class="muted">${p.has_thunder ? '雷已经握在手里，随时可以劈开' : '还差一道创世雷，神秘蛋就要破壳啦'}</p>
         ${btn}
-      </div>
-      ${_certWallHtml()}`;
+      </div>`;
   }
 
   const step = p.fed_total % 10;
@@ -119,15 +127,13 @@ function _petHtml() {
       <div class="pet-progress"><div style="width:${pct}%"></div></div>
       <p class="muted">${p.maxed ? '它已经长成九尾狐啦' : `再喂 ${remain} 颗，长出第 ${next} 条尾巴`}</p>
       <div class="pet-actions">${feed}${goStones}</div>
-    </div>
-    ${_certWallHtml()}`;
+    </div>`;
 }
 
 function _certWallHtml() {
   const owned = new Map((_petData.certificates || []).map(c => [c.key, c]));
   return `
     <div class="cert-wall">
-      <h3>证书墙</h3>
       <div class="cert-grid">
         ${CERT_META.map(meta => {
           const got = owned.get(meta.key);
@@ -199,6 +205,9 @@ function _bindPet(box) {
   if (feed) feed.addEventListener('click', () => _feedPet(feed));
   const restart = box.querySelector('[data-restart]');
   if (restart) restart.addEventListener('click', () => _restartPet(restart));
+}
+
+function _bindCerts(box) {
   box.querySelectorAll('[data-cert]').forEach(card => {
     card.addEventListener('click', () => {
       const owned = (_petData.certificates || []).find(c => c.key === card.dataset.cert);
@@ -216,6 +225,7 @@ function _bindShop(box) {
 
 async function _feedPet(btn) {
   btn.disabled = true;
+  const prevTails = _petData ? _petData.tails : 0;
   let p;
   try {
     p = await api('POST', '/kid/pet/feed');
@@ -225,13 +235,15 @@ async function _feedPet(btn) {
     return;
   }
   _petData = p;
-  if (p.earned_certificate) _showCertificate(p.earned_certificate);
+  // 先刷新背后的页面, 再弹升级层: 关掉弹窗时看到的就是长出新尾巴的狐狸。
   try {
     await _reloadPetData();
   } catch (e) {
     // 喂养已经成功, 只是刷新失败: 用已有数据重画, 别把成功说成失败。
     renderPetPage(document.getElementById('view-pet'));
   }
+  if (p.tails > prevTails) await _showTailUp(p.tails, p.maxed);
+  if (p.earned_certificate) _showCertificate(p.earned_certificate);
 }
 
 async function _reloadPetData() {
@@ -357,6 +369,30 @@ function _showCertificate(cert) {
     </div>`);
   document.body.appendChild(overlay);
   overlay.querySelector('[data-cert-done]').addEventListener('click', () => overlay.remove());
+}
+
+// 尾巴升级弹窗: 中间是进化动画位, 现在先用空占位, 之后替换成自动播放的视频。
+// 返回 Promise, 喂养流程等它关掉后再弹毕业证书, 两个弹层不会叠在一起。
+function _showTailUp(tails, maxed) {
+  const overlay = el(`
+    <div class="pet-overlay">
+      <div class="evolve-card">
+        <div class="evolve-stage" aria-label="狐狸进化动画">
+          <span class="evolve-stage__hint">进化动画</span>
+        </div>
+        <p class="evolve-eyebrow">${maxed ? '终极进化' : '升级啦'}</p>
+        <h3>${maxed ? '九尾圆满' : `长出第 ${tails} 条尾巴`}</h3>
+        <p class="muted">${maxed ? '它已经是一只真正的九尾狐啦' : '小狐狸又长大了一点'}</p>
+        <button class="primary" data-evolve-done="1">太棒了</button>
+      </div>
+    </div>`);
+  document.body.appendChild(overlay);
+  return new Promise(resolve => {
+    overlay.querySelector('[data-evolve-done]').addEventListener('click', () => {
+      overlay.remove();
+      resolve();
+    });
+  });
 }
 
 function _maybePlayGemAnimation(balance) {

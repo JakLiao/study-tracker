@@ -36,11 +36,10 @@
 }
 .pet-page .primary:disabled, .gem-page .primary:disabled { opacity: .45; cursor: not-allowed; }
 .cert-wall { padding: 16px; border-radius: 18px; background: #fffdf7; border: 1px solid #efe3cc; }
-.cert-wall h3 { margin: 0 0 10px; font-size: 16px; }
 .cert-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .cert-card {
   position: relative; display: flex; flex-direction: column; gap: 4px; align-items: flex-start;
-  min-height: 78px; padding: 12px; border-radius: 12px; border: 1px solid #e6d7bd;
+  min-height: 78px; padding: 12px 30px 12px 12px; border-radius: 12px; border: 1px solid #e6d7bd;
   background: #fffaf0; color: #4a3728; cursor: pointer; text-align: left;
 }
 .cert-card strong { font-size: 14px; }
@@ -85,6 +84,29 @@
 .hatch-stage { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .hatch-egg { width: 190px; height: 190px; object-fit: contain; animation: pet-float 1.8s ease-in-out infinite; }
 .hatch-fox { width: 220px; height: 220px; object-fit: contain; animation: pet-pop .4s ease-out; }
+/* 尾巴升级弹窗: 中间是进化动画位, 现在先用空占位占住, 之后直接换成自动播放的视频 */
+.evolve-card {
+  position: relative; width: min(360px, 100%); padding: 18px; box-sizing: border-box;
+  border-radius: 20px; background: #fffdf7; text-align: center;
+  box-shadow: 0 24px 60px rgba(0,0,0,.25);
+}
+.evolve-stage {
+  position: relative; display: grid; place-items: center; overflow: hidden;
+  width: 100%; aspect-ratio: 16 / 9; margin-bottom: 14px;
+  border-radius: 14px; border: 2px dashed #e6d0a4;
+  background: radial-gradient(circle at 50% 45%, #fff3d4, #fbe6bd 70%, #f7ddb0);
+}
+.evolve-stage::before {
+  content: ""; position: absolute; inset: 0; transform: translateX(-120%);
+  background: linear-gradient(100deg, transparent 34%, rgba(255, 255, 255, .6) 50%, transparent 66%);
+  animation: evolve-sheen 2.6s ease-in-out infinite;
+}
+.evolve-stage__hint { position: relative; font-size: 12px; letter-spacing: .28em; text-indent: .28em; color: #b9955e; }
+.evolve-eyebrow { margin: 0; font-size: 12px; letter-spacing: .3em; text-indent: .3em; color: #b8791e; }
+.evolve-card h3 { margin: 6px 0 4px; font-size: 20px; color: #6b4a1c; }
+.evolve-card .muted { margin: 0; }
+.evolve-card .primary { margin-top: 14px; }
+@keyframes evolve-sheen { 0% { transform: translateX(-120%); } 60%, 100% { transform: translateX(120%); } }
 /* 毕业证书: 红色烫金封面做底图, 动态内容压在下方留白处 */
 .cert-overlay { background: rgba(28, 8, 10, .66); }
 .cert-modal {
@@ -160,6 +182,7 @@
 @media (max-width: 520px) {
   .pet-head { flex-direction: column; }
   .pet-wallet { justify-content: flex-start; }
+  .cert-grid { grid-template-columns: 1fr; }
   .shop-card { grid-template-columns: 52px 1fr; }
   .shop-card > button { grid-column: 1 / -1; width: 100%; }
   .shop-card__buy { grid-column: 1 / -1; }
