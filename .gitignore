@@ -51,6 +51,12 @@ env/
 # 设计讨论过程产物 (brainstorm 线框图/会话, 不入库)
 .superpowers/
 
+# 美术原图 (生成用 PNG, 运行时只引用处理后的 webp, 原图不入库)
+app/static/assets/**/*.png
+
+# Windows 下载携带的备用数据流 (如 神秘商人.png:Zone.Identifier)
+*:Zone.Identifier
+
 # 编辑器 / OS
 .vscode/
 .idea/
