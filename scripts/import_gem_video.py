@@ -1,7 +1,12 @@
-"""把 视频.mp4 裁成 720×800、去掉底部「确定」按钮, 转成 H.264.
+"""把「获得宝石」视频转成页面用的 gem_earned.mp4 (H.264, 去掉音轨).
+
+- 视频底部没有烤进按钮时 (默认), 直接原画质 remux, 不重新编码。
+- 需要裁掉底部 UI 时, 用 GEM_VIDEO_CROP_BOTTOM 指定像素数, 走重编码。
 
 用法:
-    GEM_VIDEO_SRC='/mnt/f/Trae-work/学习积分兑换/视频.mp4' \
+    python3 scripts/import_gem_video.py
+    GEM_VIDEO_CROP_BOTTOM=160 \
+      GEM_VIDEO_SRC='/mnt/f/Trae-work/学习积分兑换/视频.mp4' \
       python3 scripts/import_gem_video.py
 """
 from __future__ import annotations
@@ -17,8 +22,21 @@ ROOT = Path(__file__).resolve().parent.parent
 DST = ROOT / "app" / "static" / "assets" / "gems" / "gem_earned.mp4"
 SRC = os.environ.get(
     "GEM_VIDEO_SRC",
-    "/mnt/f/Trae-work/学习积分兑换/视频.mp4",
+    "/mnt/f/Trae-work/学习积分兑换/获得宝石视频.mp4",
 )
+CROP_BOTTOM = int(os.environ.get("GEM_VIDEO_CROP_BOTTOM", "0"))
+
+
+def remux_video_only() -> None:
+    """只保留视频轨, 不重新编码, 避免画质损失。"""
+    with av.open(SRC) as src, av.open(str(DST), mode="w") as out:
+        in_stream = src.streams.video[0]
+        out_stream = out.add_stream_from_template(in_stream)
+        for packet in src.demux(in_stream):
+            if packet.dts is None:
+                continue
+            packet.stream = out_stream
+            out.mux(packet)
 
 
 def main() -> None:
@@ -28,9 +46,14 @@ def main() -> None:
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     fps = cap.get(cv2.CAP_PROP_FPS) or 24
-    # 原片 720×960, 底部约 160px 是烤进画面的「确定」按钮/水印。
-    out_h = min(800, height)
     DST.parent.mkdir(parents=True, exist_ok=True)
+
+    if CROP_BOTTOM <= 0:
+        remux_video_only()
+        print(f"wrote {DST} ({DST.stat().st_size // 1024} KB, {width}×{height}, 无裁切)")
+        return
+
+    out_h = height - CROP_BOTTOM
 
     out = av.open(str(DST), mode="w")
     stream = out.add_stream("libx264", rate=round(fps))
