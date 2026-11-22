@@ -171,11 +171,12 @@
 }
 .gem-overlay { position: fixed; inset: 0; z-index: 1250; display: grid; place-items: center; background: rgba(20, 16, 10, .65); }
 .gem-video { width: 100%; max-height: 56vh; border-radius: 14px; background: #000; }
+.gem-intro { display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 6px; }
+.gem-intro__img { width: 132px; height: 132px; object-fit: contain; animation: pet-pop .5s ease-out; }
 .gem-fallback { display: none; font-size: 88px; animation: pet-pop .6s ease-out; }
 .gem-fallback.is-on { display: block; }
 .gem-plus { margin: 10px 0 4px; color: #b8791e; font-size: 22px; font-weight: 800; }
-.gem-actions { display: none; }
-.gem-actions.is-on { display: block; }
+.gem-actions { display: block; }
 .is-missing { opacity: .35; outline: 2px dashed #d8c8aa; }
 @keyframes pet-float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
 @keyframes pet-pop { from { transform: scale(.7); opacity: 0; } to { transform: scale(1); opacity: 1; } }
@@ -268,4 +269,40 @@
   .shop-head { flex-wrap: wrap; }
   .audit-row { grid-template-columns: 74px 1fr auto; }
   .audit-row__flow { display: none; }
+}
+
+/* ====== 宠物图鉴 (家长端, 2026-11-22) ======
+   九尾狐 1~9 尾的形态网格。当前形态用金边 + 角标标出;
+   图片是正方形整图, 用 cover 铺满卡片即可 (不裁切构图)。 */
+.atlas-page { display: flex; flex-direction: column; gap: 14px; }
+.atlas-head h2 { margin: 0; font-size: 22px; }
+.atlas-sub { margin: 4px 0 0; color: #7a6a58; font-size: 13px; }
+.atlas-tip {
+  margin: 0; padding: 8px 12px; border-radius: 10px;
+  background: #fff8e8; border: 1px solid #efd9a8; color: #7a4b12; font-size: 13px;
+}
+.atlas-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.atlas-card {
+  position: relative; margin: 0; padding: 10px; border-radius: 16px;
+  background: #fffdf7; border: 1px solid #efe3cc; text-align: center;
+}
+.atlas-art {
+  display: block; width: 100%; aspect-ratio: 1 / 1; object-fit: cover;
+  border-radius: 12px; background: #f6efe2;
+}
+.atlas-card figcaption { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
+.atlas-card figcaption strong { font-size: 14px; }
+.atlas-card figcaption span { font-size: 12px; color: #8a7964; font-variant-numeric: tabular-nums; }
+.atlas-card.is-current {
+  border-color: #e0b45a;
+  background: linear-gradient(160deg, #fffdf6, #fff2d2);
+  box-shadow: 0 4px 14px rgba(224, 180, 90, .28);
+}
+.atlas-badge {
+  position: absolute; top: 16px; right: 16px; padding: 3px 8px;
+  border-radius: 999px; background: #e89b2f; color: #fff;
+  font-size: 11px; font-weight: 800;
+}
+@media (max-width: 560px) {
+  .atlas-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

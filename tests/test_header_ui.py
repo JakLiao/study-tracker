@@ -135,7 +135,7 @@ KID_TAB_LABELS = {"board": "今日", "list": "日历", "review": "成绩单", "p
 # 顶栏 Tab 用到的图标 symbol —— 三个 Tab 各一个 (2026-11-01 双角色改造后
 # 导航只剩三个 Tab, 原来给"登记/周计划/设置"画的三个 symbol 已随入口
 # 一起退到页面里, 不再是 Tab 图标)。
-TAB_SYMBOLS = {"i-tab-today", "i-tab-calendar", "i-tab-review", "i-tab-pet", "i-tab-gem"}
+TAB_SYMBOLS = {"i-tab-today", "i-tab-calendar", "i-tab-review", "i-tab-pet", "i-tab-gem", "i-tab-atlas"}
 
 
 def _nav_tabs(index_html: str) -> list:
@@ -383,8 +383,8 @@ def test_tab_icons_inherit_current_color(index_html):
 
 def test_tab_icons_hidden_from_a11y_tree(index_html):
     """图标纯装饰, 读屏只该念出文字, 不能念两遍。"""
-    # 家长端 3 个 + 孩子端灵宠 + 家长端宝石 = 5 个带图标的 Tab
-    assert len(re.findall(r'<svg class="tab-ico" aria-hidden="true">', index_html)) == 5
+    # 家长端 3 个 + 孩子端灵宠 + 家长端宝石 + 家长端图鉴 = 6 个带图标的 Tab
+    assert len(re.findall(r'<svg class="tab-ico" aria-hidden="true">', index_html)) == 6
     # 文字必须包在 span 里, 否则图标与汉字会挤在一行
     assert len(re.findall(r'<span>[^<]+</span>', index_html)) >= 3
 

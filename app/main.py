@@ -42,7 +42,7 @@ logger = logging.getLogger("study.main")
 # "review" 是复盘页(2026-10-30 由 weekly 改名): 该页已不只按周统计,
 # 还有"本月", 名字里带 weekly 就与内容不符了。
 FRONTEND_PAGES = frozenset({
-    "board", "entry", "list", "week", "review", "settings", "pet", "gems",
+    "board", "entry", "list", "week", "review", "settings", "pet", "gems", "atlas",
 })
 
 

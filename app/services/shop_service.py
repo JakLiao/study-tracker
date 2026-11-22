@@ -16,7 +16,7 @@ from .kid_service import _scope, _write_conn, local_today
 SHOP_ITEMS: dict[str, dict[str, Any]] = {
     "energy_stone": {
         "name": "能量石",
-        "desc": "喂给幼狐，10 颗长一条尾巴",
+        "desc": "幼狐最爱的零嘴，吃得满足时，尾巴会悄悄多长一条",
         "price_gems": 1,
         "max_owned": None,
     },

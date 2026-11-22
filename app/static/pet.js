@@ -51,7 +51,6 @@ function renderPetPage(root) {
         <div class="pet-wallet">
           <span class="gem-pill">${_petImg(PET_ASSET + '/gems/gem.webp', '宝石', 'gem-ico')} ${p.gem_balance}</span>
           <span class="pet-item">${_petImg(PET_ASSET + '/items/energy_stone.webp', '能量石', 'gem-ico')} 能量石 ${p.energy_stones}</span>
-          <span class="pet-item">创世雷 ${p.has_thunder ? 1 : 0}</span>
         </div>
       </header>
       <div class="pet-switch">
@@ -406,49 +405,60 @@ function _maybePlayGemAnimation(balance) {
 }
 
 function _playGemAnimation(delta) {
+  // 弹层先只展示「+N 宝石」和「收下」, 视频不自动播 —— 等孩子点下
+  // 「收下」再播放宝石落进宝箱的动画, 否则动画在他看过来之前就演完了。
   const overlay = el(`
     <div class="gem-overlay">
       <div class="gem-overlay__card">
+        <div class="gem-intro">
+          <img class="gem-intro__img" src="${PET_ASSET}/gems/gem.webp" alt="宝石">
+          <div class="gem-plus">+${delta} 宝石</div>
+        </div>
         <video class="gem-video" src="${PET_ASSET}/gems/gem_earned.mp4"
-               muted autoplay playsinline preload="auto"></video>
+               muted playsinline preload="auto" hidden></video>
         <div class="gem-fallback" aria-hidden="true">💎</div>
-        <div class="gem-plus">+${delta} 宝石</div>
         <div class="gem-actions"><button class="primary" data-gem-done="1">收下</button></div>
       </div>
     </div>`);
   document.body.appendChild(overlay);
+  const intro = overlay.querySelector('.gem-intro');
+  const actions = overlay.querySelector('.gem-actions');
   const video = overlay.querySelector('video');
   const fallback = overlay.querySelector('.gem-fallback');
-  let ended = false;
+  const btn = overlay.querySelector('[data-gem-done]');
+  let done = false;
   let timer = null;
-  const showFallback = () => {
-    if (ended) return;
-    ended = true;
+
+  const close = () => {
+    if (done) return;
+    done = true;
     if (timer) clearTimeout(timer);
+    overlay.remove();
+  };
+  // 视频播完就收起弹层: 「收下」在按钮那一步已经确认过了。
+  // 视频不可用 (离线/格式不支持) 时退回宝石弹跳, 再自动关闭。
+  const showFallback = () => {
+    if (done) return;
     video.style.display = 'none';
     fallback.classList.add('is-on');
-    overlay.querySelector('.gem-actions').classList.add('is-on');
+    timer = setTimeout(close, 1200);
   };
-  // 首帧迟迟不来 (弱网) 也要有兜底。
-  timer = setTimeout(showFallback, 6000);
   video.addEventListener('error', showFallback);
-  video.addEventListener('playing', () => {
-    if (timer) clearTimeout(timer);
-    const dur = Number(video.duration);
-    const wait = Number.isFinite(dur) && dur > 0 ? dur * 1000 + 1000 : 6000;
-    timer = setTimeout(showFallback, Math.max(1500, wait));
+  video.addEventListener('ended', close);
+
+  btn.addEventListener('click', () => {
+    btn.disabled = true;
+    intro.style.display = 'none';
+    actions.style.display = 'none';
+    video.hidden = false;
+    // 在用户手势里播放, 不会被自动播放策略拦截。
+    const playPromise = video.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(showFallback);
+    }
+    // 首帧迟迟不来 (弱网) 也要有兜底, 不让孩子卡在黑屏上。
+    timer = setTimeout(showFallback, 6000);
   });
-  video.addEventListener('ended', () => {
-    ended = true;
-    if (timer) clearTimeout(timer);
-    overlay.querySelector('.gem-actions').classList.add('is-on');
-  });
-  // 自动播放被拦截时不要停在第一帧, 直接退回宝石弹跳。
-  const playPromise = video.play();
-  if (playPromise && typeof playPromise.catch === 'function') {
-    playPromise.catch(showFallback);
-  }
-  overlay.querySelector('[data-gem-done]').addEventListener('click', () => overlay.remove());
 }
 
 async function awardGem(item, btn) {
@@ -660,4 +670,60 @@ async function _revokeGem(ledgerId, btn) {
     if (btn) btn.disabled = false;
     toast(e.message);
   }
+}
+
+// ====== 宠物图鉴 (家长端, 2026-11-22) ======
+//
+// 家长端「图鉴」Tab: 把九尾狐 1~9 尾的形态一次摊开, 方便对照孩子现在
+// 长到哪儿、后面还有几种样子。只读页面, 不依赖孩子当前进度 —— 没养
+// 也能看全; 当前形态用金色边框和「当前」角标标出来。
+const ATLAS_FOX_CN = ['一', '二', '三', '四', '五', '六', '七', '八', '九'];
+
+const ATLAS_TIPS = {
+  unclaimed: '孩子还没有领养灵宠，图鉴先收着全部九种形态。',
+  egg: '神秘蛋还没孵化，孵出来就能看到它现在长到几尾。',
+};
+
+async function loadAtlasPage() {
+  const root = document.getElementById('view-atlas');
+  if (!root) return;
+  root.innerHTML = '<p class="muted">正在翻开图鉴…</p>';
+  let pet = null;
+  try {
+    pet = await api('GET', '/kid/pet');
+  } catch (e) {
+    // 图鉴是本地静态美术, 接口异常也要能看 —— 只是没有「当前」标记。
+    pet = null;
+  }
+  renderAtlasPage(root, pet);
+}
+
+function renderAtlasPage(root, pet) {
+  const tails = pet && pet.status === 'fox' ? Number(pet.tails) || 0 : 0;
+  const completed = pet ? Number(pet.completed_count) || 0 : 0;
+  const tip = pet ? (ATLAS_TIPS[pet.status] || '') : '';
+  root.innerHTML = `
+    <div class="atlas-page">
+      <header class="atlas-head">
+        <h2>宠物图鉴</h2>
+        <p class="atlas-sub">九尾狐 · 从一尾到九尾${completed ? ` · 已养成 ${completed} 只` : ''}</p>
+      </header>
+      ${tip ? `<p class="atlas-tip">${escapeAttr(tip)}</p>` : ''}
+      <div class="atlas-grid">
+        ${ATLAS_FOX_CN.map((cn, i) => {
+          const n = i + 1;
+          const current = tails === n;
+          return `
+            <figure class="atlas-card${current ? ' is-current' : ''}">
+              ${current ? '<span class="atlas-badge">当前</span>' : ''}
+              <img class="atlas-art" src="${PET_ASSET}/pets/fox/fox_tail_${String(n).padStart(2, '0')}.webp"
+                   alt="九尾狐的${cn}尾形态" loading="lazy">
+              <figcaption>
+                <strong>${cn}尾</strong>
+                <span>${n} / 9</span>
+              </figcaption>
+            </figure>`;
+        }).join('')}
+      </div>
+    </div>`;
 }

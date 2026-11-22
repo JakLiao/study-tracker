@@ -153,6 +153,13 @@
               stroke-width="1.2" stroke-linejoin="round" />
       </symbol>
 
+      <!-- 图鉴: 摊开的书 (家长端查看宠物成长形态, 2026-11-22) -->
+      <symbol id="i-tab-atlas" viewBox="0 0 24 24">
+        <path d="M12 6.3C10 4.9 7.2 4.4 4 5v13c3.2-.6 6-.1 8 1.4 2-1.5 4.8-2 8-1.4V5c-3.2-.6-6-.1-8 1.3z"
+              fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+        <path d="M12 6.3v13.1" fill="none" stroke="currentColor" stroke-width="1.8" />
+      </symbol>
+
       <!-- 补用时: 沙漏 (2026-10-12 密度优化新增) -->
       <symbol id="i-clock" viewBox="0 0 24 24">
         <path d="M7 3.4h10M7 20.6h10" fill="none" stroke="currentColor"
@@ -222,6 +229,7 @@
       <button data-tab="review" role="tab" aria-selected="false"><svg class="tab-ico" aria-hidden="true"><use href="#i-tab-review"></use></svg><span>复盘</span></button>
       <button data-tab="pet" data-role-tab="kid" role="tab" aria-selected="false" style="display:none"><svg class="tab-ico" aria-hidden="true"><use href="#i-tab-pet"></use></svg><span>灵宠</span></button>
       <button data-tab="gems" data-role-tab="parent" role="tab" aria-selected="false" style="display:none"><svg class="tab-ico" aria-hidden="true"><use href="#i-tab-gem"></use></svg><span>宝石</span></button>
+      <button data-tab="atlas" data-role-tab="parent" role="tab" aria-selected="false" style="display:none"><svg class="tab-ico" aria-hidden="true"><use href="#i-tab-atlas"></use></svg><span>图鉴</span></button>
       <button data-tab="entry" class="tab-utility" role="tab" aria-selected="false" style="display:none">登记</button>
       <button data-tab="week" class="tab-utility" role="tab" aria-selected="false" style="display:none">周计划</button>
       <button data-tab="settings" class="tab-utility" role="tab" aria-selected="false" style="display:none">设置</button>
@@ -452,6 +460,11 @@
     <section id="view-pet" class="view" role="tabpanel"></section>
 
     <section id="view-gems" class="view" role="tabpanel"></section>
+
+    <!-- ====== 宠物图鉴 (家长端, 2026-11-22) ======
+         把九尾狐 1~9 尾的形态一次摊开, 只读: 入口在家长端 Tab 栏,
+         内容由 pet.js 的 loadAtlasPage() 渲染。 -->
+    <section id="view-atlas" class="view" role="tabpanel"></section>
 
     <!-- ====== 设置 ====== -->
     <section id="view-settings" class="view" role="tabpanel">
