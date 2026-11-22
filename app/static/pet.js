@@ -46,7 +46,7 @@ function renderPetPage(root) {
       <header class="pet-head">
         <div>
           <h2>我的灵宠</h2>
-          ${p.completed_count ? `<p class="pet-sub">已养成 ${p.completed_count} 只九尾狐</p>` : ''}
+          ${p.completed_count ? `<p class="pet-sub">已育成 ${p.completed_count} 只九尾灵狐</p>` : ''}
         </div>
         <div class="pet-wallet">
           <span class="gem-pill">${_petImg(PET_ASSET + '/gems/gem.webp', '宝石', 'gem-ico')} ${p.gem_balance}</span>
@@ -91,20 +91,20 @@ function _petHtml() {
     return `
       <div class="pet-stage">
         <div class="pet-art pet-art--empty">?</div>
-        <h3>还没有神宠</h3>
-        <p class="muted">先买一颗神秘蛋，小家伙才会来</p>
-        <button class="primary" data-go="shop">去神秘商人</button>
+        <h3>灵宠未至</h3>
+        <p class="muted">先求得一枚神秘蛋，静候灵狐降临</p>
+        <button class="primary" data-go="shop">前往神秘商人</button>
       </div>`;
   }
   if (p.status === 'egg') {
     const btn = p.has_thunder
-      ? '<button class="primary" data-hatch="open">进入孵化界面</button>'
-      : '<button class="primary" data-go="shop">去兑换创世雷</button>';
+      ? '<button class="primary" data-hatch="open">开启孕育</button>'
+      : '<button class="primary" data-go="shop">求取创世雷</button>';
     return `
       <div class="pet-stage">
         ${_petImg(PET_ASSET + '/pets/fox/egg_stage_0.webp', '神秘蛋', 'pet-art')}
-        <h3>神秘蛋</h3>
-        <p class="muted">${p.has_thunder ? '雷已经握在手里，随时可以劈开' : '还差一道创世雷，神秘蛋就要破壳啦'}</p>
+        <h3>神秘蛋 · 蕴灵</h3>
+        <p class="muted">${p.has_thunder ? '创世雷已入掌中，可随时引雷破壳' : '尚缺一道创世雷，方可引动破壳之机'}</p>
         ${btn}
       </div>`;
   }
@@ -114,17 +114,17 @@ function _petHtml() {
   const remain = p.maxed ? 0 : 10 - step;
   const next = p.maxed ? 9 : p.tails + 1;
   const feed = p.maxed
-    ? '<button class="primary" data-restart="1">重新养一只</button>'
-    : `<button class="primary" data-feed="1" ${p.energy_stones < 1 ? 'disabled' : ''}>喂养 · 消耗 1 颗能量石</button>`;
+    ? '<button class="primary" data-restart="1">再育一只灵狐</button>'
+    : `<button class="primary" data-feed="1" ${p.energy_stones < 1 ? 'disabled' : ''}>以能量石滋养 · 消耗 1 颗</button>`;
   const goStones = (!p.maxed && p.energy_stones < 1)
-    ? '<button data-go="shop">去神秘商人</button>' : '';
+    ? '<button data-go="shop">前往神秘商人</button>' : '';
   return `
     <div class="pet-stage">
       ${_petImg(PET_ASSET + `/pets/fox/fox_tail_${String(p.tails).padStart(2, '0')}.webp`,
-                `${p.tails} 尾狐狸`, 'pet-art pet-art--fox')}
-      <h3>${p.maxed ? '九尾圆满' : `${p.tails} 尾幼狐`}</h3>
+                `${p.tails} 尾灵狐`, 'pet-art pet-art--fox')}
+      <h3>${p.maxed ? '九尾圆满' : `${p.tails} 尾灵狐`}</h3>
       <div class="pet-progress"><div style="width:${pct}%"></div></div>
-      <p class="muted">${p.maxed ? '它已经长成九尾狐啦' : `再喂 ${remain} 颗，长出第 ${next} 条尾巴`}</p>
+      <p class="muted">${p.maxed ? '灵狐已臻九尾，圆满化形' : `再以 ${remain} 颗能量石滋养，可新生第 ${next} 条尾巴`}</p>
       <div class="pet-actions">${feed}${goStones}</div>
     </div>`;
 }
@@ -140,7 +140,7 @@ function _certWallHtml() {
                     data-cert="${meta.key}">
             <span class="cert-ribbon"></span>
             <strong>${got ? (got.name || meta.name) : '？？？'}</strong>
-            <span>${got ? _gemDate(got.earned_at) : `${meta.tail} 尾解锁`}</span>
+            <span>${got ? _gemDate(got.earned_at) : `${meta.tail} 尾可启`}</span>
           </button>`;
         }).join('')}
       </div>
@@ -155,18 +155,19 @@ function _shopHtml() {
       ${_petImg(PET_ASSET + '/shop/merchant.webp', '神秘商人', 'shop-merchant')}
       <div class="shop-head__copy">
         <h3>神秘商人</h3>
-        <p class="muted">“用宝石换点让小家伙长大的东西吧。”</p>
+        <p class="muted">“以宝石易灵物，助小灵狐早登九尾。”</p>
       </div>
       <span class="gem-pill">${_petImg(PET_ASSET + '/gems/gem.webp', '宝石', 'gem-ico')} ${balance}</span>
     </div>
-    ${balance < 0 ? '<p class="gem-debt">宝石透支了，先去赚宝石再来兑换。</p>' : ''}
+    ${balance < 0 ? '<p class="gem-debt">宝石透支了，先去赚宝石再来易物。</p>' : ''}
     <div class="shop-grid">
       ${(s ? s.items : []).map(item => _shopCard(item, balance)).join('')}
     </div>`;
 }
 
 function _shopCard(item, balance) {
-  const limit = item.max_owned != null && item.owned >= item.max_owned;
+  const locked = !!item.locked;
+  const limit = locked || (item.max_owned != null && item.owned >= item.max_owned);
   const afford = balance >= item.price_gems;
   let action = '';
   if (item.key === 'energy_stone') {
@@ -177,9 +178,10 @@ function _shopCard(item, balance) {
         title="${cost} 颗宝石" ${ok ? '' : 'disabled'}>${qty}个</button>`;
     }).join('')}</div>`;
   } else {
-    let text = `兑换 · ${item.price_gems} 宝石`;
-    if (limit) text = '已拥有';
-    else if (!afford) text = `再攒 ${item.price_gems - balance} 颗`;
+    let text = `换取 · ${item.price_gems} 宝石`;
+    if (locked) text = '已破壳';
+    else if (limit) text = '已得';
+    else if (!afford) text = `尚缺 ${item.price_gems - balance} 颗`;
     action = `<button class="${limit || !afford ? '' : 'primary'}" data-buy="${item.key}"
       ${limit || !afford ? 'disabled' : ''}>${text}</button>`;
   }
@@ -259,11 +261,11 @@ async function _buyItem(key, btn) {
   const cost = item.price_gems * qty;
   if (key !== 'energy_stone') {
     const ok = await confirmDialog({
-      title: '兑换确认',
-      leadHtml: `用 <b class="confirm-strong">${cost}</b> 颗宝石，换走 <b class="confirm-strong">${escapeAttr(item.name)}</b>？`,
+      title: '易物确认',
+      leadHtml: `以 <b class="confirm-strong">${cost}</b> 颗宝石，换取 <b class="confirm-strong">${escapeAttr(item.name)}</b>？`,
       artHtml: _petImg(`${PET_ASSET}/items/${key}.webp`, item.name, 'confirm-art__img'),
-      note: `兑换后还剩 ${_shopData.gem_balance - cost} 颗宝石。`,
-      okText: '兑换',
+      note: `易物后尚余 ${_shopData.gem_balance - cost} 颗宝石。`,
+      okText: '换取',
     });
     if (!ok) return;
   }
@@ -272,9 +274,9 @@ async function _buyItem(key, btn) {
     const r = await api('POST', '/kid/shop/buy', { item_key: key, quantity: qty });
     _petData = r.pet;
     _shopData = { gem_balance: r.gem_balance, items: r.items };
-    if (key === 'divine_egg') _petPane = 'pet';
+    if (key === 'divine_egg' || key === 'genesis_thunder') _petPane = 'pet';
     renderPetPage(document.getElementById('view-pet'));
-    toast(qty > 1 ? `换到了 ${item.name} ×${qty}` : `换到了 ${item.name}`);
+    toast(qty > 1 ? `已得 ${item.name} ×${qty}` : `已得 ${item.name}`);
   } catch (e) {
     toast(e.message);
     btn.disabled = false;
@@ -284,9 +286,9 @@ async function _buyItem(key, btn) {
 async function _restartPet(btn) {
   const ok = await confirmDialog({
     title: '送它回星海',
-    lead: '这一只小狐狸会回到星海，下一只从神秘蛋重新开始。',
-    note: '能量石和证书都留着，只是新的一只要重新买神秘蛋和创世雷。',
-    okText: '重新开始',
+    lead: '此灵狐将归返星海，下一只灵狐自神秘蛋重新孕育。',
+    note: '能量石与证书皆会留存，只需为新灵狐重求神秘蛋与创世雷。',
+    okText: '重新孕育',
     danger: true,
   });
   if (!ok) return;
@@ -295,7 +297,7 @@ async function _restartPet(btn) {
     await api('POST', '/kid/pet/restart');
     _petPane = 'pet';
     await _reloadPetData();
-    toast('新的神秘蛋在等你');
+    toast('新的神秘蛋已静候');
   } catch (e) {
     toast(e.message);
     if (btn) btn.disabled = false;
@@ -309,9 +311,9 @@ function _openHatch() {
         <button type="button" class="pet-overlay__close" aria-label="关闭">×</button>
         <div class="hatch-stage">
           ${_petImg(PET_ASSET + '/pets/fox/egg_ready.webp', '发光的神秘蛋', 'hatch-egg')}
-          <h3>神秘蛋在发光</h3>
-          <p class="muted">把创世雷倒向它</p>
-          <button class="primary" data-hatch-go="1">劈开神秘蛋</button>
+          <h3>灵蛋孕光待生</h3>
+          <p class="muted">以创世雷滋养，助其破壳诞灵</p>
+          <button class="primary" data-hatch-go="1">引雷孕育</button>
         </div>
       </div>
     </div>`);
@@ -320,16 +322,16 @@ function _openHatch() {
   overlay.querySelector('[data-hatch-go]').addEventListener('click', async (ev) => {
     const btn = ev.currentTarget;
     btn.disabled = true;
-    btn.textContent = '雷落下了…';
+    btn.textContent = '创世雷已落下…';
     try {
       await api('POST', '/kid/pet/hatch');
       // 先把背后的页面刷新成狐狸, 这样用户点右上角 × 关闭也不会停在蛋。
       await _reloadPetData();
       overlay.querySelector('.hatch-stage').innerHTML = `
         ${_petImg(PET_ASSET + '/pets/fox/fox_tail_01.webp', '一尾狐狸', 'hatch-fox')}
-        <h3>它出来了！</h3>
-        <p class="muted">一只只有一条尾巴的小狐狸</p>
-        <button class="primary" data-hatch-done="1">抱抱它</button>`;
+        <h3>灵狐破壳降世</h3>
+        <p class="muted">承创世雷力孕育，单尾灵狐初临</p>
+        <button class="primary" data-hatch-done="1">抱入怀中</button>`;
       overlay.querySelector('[data-hatch-done]').addEventListener('click', async () => {
         overlay.remove();
         await _reloadPetData();
@@ -337,7 +339,7 @@ function _openHatch() {
     } catch (e) {
       toast(e.message);
       btn.disabled = false;
-      btn.textContent = '劈开神秘蛋';
+      btn.textContent = '引雷孕育';
     }
   });
 }
@@ -376,13 +378,13 @@ function _showTailUp(tails, maxed) {
   const overlay = el(`
     <div class="pet-overlay">
       <div class="evolve-card">
-        <div class="evolve-stage" aria-label="狐狸进化动画">
-          <span class="evolve-stage__hint">进化动画</span>
+        <div class="evolve-stage" aria-label="灵狐化形之景">
+          <span class="evolve-stage__hint">化形之景</span>
         </div>
-        <p class="evolve-eyebrow">${maxed ? '终极进化' : '升级啦'}</p>
-        <h3>${maxed ? '九尾圆满' : `长出第 ${tails} 条尾巴`}</h3>
-        <p class="muted">${maxed ? '它已经是一只真正的九尾狐啦' : '小狐狸又长大了一点'}</p>
-        <button class="primary" data-evolve-done="1">太棒了</button>
+        <p class="evolve-eyebrow">${maxed ? '终极化形' : '灵狐进阶'}</p>
+        <h3>${maxed ? '九尾圆满' : `新生第 ${tails} 尾`}</h3>
+        <p class="muted">${maxed ? '灵狐已臻九尾，圆满化形' : '灵狐又添一分灵韵'}</p>
+        <button class="primary" data-evolve-done="1">继续修行</button>
       </div>
     </div>`);
   document.body.appendChild(overlay);
@@ -405,17 +407,17 @@ function _maybePlayGemAnimation(balance) {
 }
 
 function _playGemAnimation(delta) {
-  // 弹层先只展示「+N 宝石」和「收下」, 视频不自动播 —— 等孩子点下
-  // 「收下」再播放宝石落进宝箱的动画, 否则动画在他看过来之前就演完了。
+  // 弹层先停在动画首帧 (宝箱里的宝石), 视频保持暂停; 等孩子点下「收下」
+  // 再从头播放, 否则动画在他看过来之前就演完了。
   const overlay = el(`
     <div class="gem-overlay">
       <div class="gem-overlay__card">
+        <video class="gem-video" src="${PET_ASSET}/gems/gem_earned.mp4"
+               muted playsinline preload="auto"></video>
         <div class="gem-intro">
-          <img class="gem-intro__img" src="${PET_ASSET}/gems/gem.webp" alt="宝石">
+          <img class="gem-intro__img" src="${PET_ASSET}/gems/gem.webp" alt="宝石" hidden>
           <div class="gem-plus">+${delta} 宝石</div>
         </div>
-        <video class="gem-video" src="${PET_ASSET}/gems/gem_earned.mp4"
-               muted playsinline preload="auto" hidden></video>
         <div class="gem-fallback" aria-hidden="true">💎</div>
         <div class="gem-actions"><button class="primary" data-gem-done="1">收下</button></div>
       </div>
@@ -424,9 +426,11 @@ function _playGemAnimation(delta) {
   const intro = overlay.querySelector('.gem-intro');
   const actions = overlay.querySelector('.gem-actions');
   const video = overlay.querySelector('video');
+  const img = overlay.querySelector('.gem-intro__img');
   const fallback = overlay.querySelector('.gem-fallback');
   const btn = overlay.querySelector('[data-gem-done]');
   let done = false;
+  let broken = false;
   let timer = null;
 
   const close = () => {
@@ -439,18 +443,29 @@ function _playGemAnimation(delta) {
   // 视频不可用 (离线/格式不支持) 时退回宝石弹跳, 再自动关闭。
   const showFallback = () => {
     if (done) return;
+    intro.style.display = 'none';
     video.style.display = 'none';
     fallback.classList.add('is-on');
     timer = setTimeout(close, 1200);
   };
-  video.addEventListener('error', showFallback);
+  // 有些浏览器 preload 完会停在黑屏, 显式定位到第 0 帧。
+  video.addEventListener('loadeddata', () => {
+    try { video.currentTime = 0; } catch (e) { /* 忽略 */ }
+  });
+  // 首帧加载失败时用静态宝石图顶上, 仍然等孩子点「收下」。
+  video.addEventListener('error', () => {
+    if (done) return;
+    broken = true;
+    video.style.display = 'none';
+    img.hidden = false;
+  });
   video.addEventListener('ended', close);
 
   btn.addEventListener('click', () => {
     btn.disabled = true;
     intro.style.display = 'none';
     actions.style.display = 'none';
-    video.hidden = false;
+    if (broken) { showFallback(); return; }
     // 在用户手势里播放, 不会被自动播放策略拦截。
     const playPromise = video.play();
     if (playPromise && typeof playPromise.catch === 'function') {
@@ -680,8 +695,8 @@ async function _revokeGem(ledgerId, btn) {
 const ATLAS_FOX_CN = ['一', '二', '三', '四', '五', '六', '七', '八', '九'];
 
 const ATLAS_TIPS = {
-  unclaimed: '孩子还没有领养灵宠，图鉴先收着全部九种形态。',
-  egg: '神秘蛋还没孵化，孵出来就能看到它现在长到几尾。',
+  unclaimed: '孩子尚未结缘灵宠，图鉴先收着九种化形。',
+  egg: '神秘蛋尚未破壳，待灵狐降世，便能见它如今几尾。',
 };
 
 async function loadAtlasPage() {
@@ -706,7 +721,7 @@ function renderAtlasPage(root, pet) {
     <div class="atlas-page">
       <header class="atlas-head">
         <h2>宠物图鉴</h2>
-        <p class="atlas-sub">九尾狐 · 从一尾到九尾${completed ? ` · 已养成 ${completed} 只` : ''}</p>
+        <p class="atlas-sub">九尾狐 · 从一尾到九尾${completed ? ` · 已育成 ${completed} 只` : ''}</p>
       </header>
       ${tip ? `<p class="atlas-tip">${escapeAttr(tip)}</p>` : ''}
       <div class="atlas-grid">

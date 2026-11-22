@@ -158,7 +158,7 @@ class AssignmentNotDoneError(AppError):
 
 class PetNotClaimedError(AppError):
     code = "4022"
-    default_message = "先去神秘商人买一颗神秘蛋吧"
+    default_message = "先到神秘商人处求一枚神秘蛋吧"
 
 
 class InsufficientGemsError(AppError):
@@ -168,22 +168,22 @@ class InsufficientGemsError(AppError):
 
 class InsufficientItemsError(AppError):
     code = "4024"
-    default_message = "能量石不够啦"
+    default_message = "能量石不足"
 
 
 class PetMaxedError(AppError):
     code = "4025"
-    default_message = "已经九尾圆满啦"
+    default_message = "灵狐已臻九尾圆满"
 
 
 class EggNotHatchedError(AppError):
     code = "4026"
-    default_message = "神秘蛋要先劈开, 才能喂能量石"
+    default_message = "需先引雷破壳，方可喂以能量石"
 
 
 class UnknownShopItemError(AppError):
     code = "4028"
-    default_message = "商店里没有这个商品"
+    default_message = "神秘商人处并无此物"
 
 
 class GemEntryNotRevocableError(AppError):
@@ -193,17 +193,17 @@ class GemEntryNotRevocableError(AppError):
 
 class GenesisThunderRequiredError(AppError):
     code = "4030"
-    default_message = "还需要一枚创世雷才能劈开神秘蛋"
+    default_message = "尚需一枚创世雷，方可破壳"
 
 
 class PurchaseLimitError(AppError):
     code = "4031"
-    default_message = "这件宝贝只需要一件, 别多买啦"
+    default_message = "此等灵物一件足矣，无需多求"
 
 
 class PetNotMaxedError(AppError):
     code = "4032"
-    default_message = "还没养到九尾, 不能重新开始"
+    default_message = "灵狐未臻九尾，尚不可重育"
 
 
 # ====== 5xxx 服务端异常 ======

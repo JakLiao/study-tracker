@@ -16,19 +16,19 @@ from .kid_service import _scope, _write_conn, local_today
 SHOP_ITEMS: dict[str, dict[str, Any]] = {
     "energy_stone": {
         "name": "能量石",
-        "desc": "幼狐最爱的零嘴，吃得满足时，尾巴会悄悄多长一条",
+        "desc": "灵狐钟爱的灵石零嘴，饱食之余，尾尖悄然新生",
         "price_gems": 1,
         "max_owned": None,
     },
     "divine_egg": {
         "name": "神秘蛋",
-        "desc": "灵宠的起点，一只孩子只能持有一颗",
+        "desc": "灵狐之始，蕴光待生；一位小主人仅可持有一颗",
         "price_gems": 10,
         "max_owned": 1,
     },
     "genesis_thunder": {
         "name": "创世雷",
-        "desc": "劈开神秘蛋，让一尾狐狸来到身边",
+        "desc": "引雷破壳，唤一尾灵狐初临世间",
         "price_gems": 10,
         "max_owned": 1,
     },
@@ -52,8 +52,17 @@ def _has_pet(conn, family_id: int, child_id: int) -> bool:
     ).fetchone() is not None
 
 
+def _has_hatched_pet(conn, family_id: int, child_id: int) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM kid_pet "
+        "WHERE family_id = %s AND child_id = %s AND hatched_at IS NOT NULL",
+        (family_id, child_id),
+    ).fetchone() is not None
+
+
 def _items(conn, family_id: int, child_id: int) -> list[dict[str, Any]]:
     has_pet = _has_pet(conn, family_id, child_id)
+    hatched = _has_hatched_pet(conn, family_id, child_id)
     out = []
     for key in ORDER:
         meta = SHOP_ITEMS[key]
@@ -70,6 +79,7 @@ def _items(conn, family_id: int, child_id: int) -> list[dict[str, Any]]:
             "price_gems": meta["price_gems"],
             "owned": owned,
             "max_owned": meta["max_owned"],
+            "locked": key == "genesis_thunder" and hatched,
         })
     return out
 
@@ -102,8 +112,10 @@ def buy(item_key: str, quantity: int = 1) -> dict[str, Any]:
 
         if item_key == "divine_egg" and _has_pet(conn, family_id, child_id):
             raise PurchaseLimitError()
-        if item_key == "genesis_thunder" and _qty(conn, family_id, child_id, item_key) >= 1:
-            raise PurchaseLimitError()
+        if item_key == "genesis_thunder":
+            if (_has_hatched_pet(conn, family_id, child_id)
+                    or _qty(conn, family_id, child_id, item_key) >= 1):
+                raise PurchaseLimitError()
 
         now = datetime.now(timezone.utc)
         conn.execute(

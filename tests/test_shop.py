@@ -111,6 +111,21 @@ def test_buy_thunder_enforces_limit(app_client):
     assert r.json()["error"]["code"] == "4031"
 
 
+def test_hatched_pet_cannot_buy_thunder(app_client):
+    _grant(app_client, 20)
+    assert _buy(app_client, "divine_egg").status_code == 200
+    assert _buy(app_client, "genesis_thunder").status_code == 200
+    assert app_client.post("/api/kid/pet/hatch").status_code == 200
+    _grant(app_client, 10)
+
+    r = _buy(app_client, "genesis_thunder")
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4031"
+
+    thunder = next(i for i in _shop(app_client)["items"] if i["key"] == "genesis_thunder")
+    assert thunder["locked"] is True
+
+
 def test_insufficient_gems(app_client):
     r = _buy(app_client, "divine_egg")
     assert r.status_code == 400

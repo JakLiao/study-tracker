@@ -874,6 +874,7 @@ class ShopItem(BaseModel):
     price_gems: int
     owned: int
     max_owned: int | None = None
+    locked: bool = False
 
 
 class KidShopResponse(BaseModel):
