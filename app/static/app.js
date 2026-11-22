@@ -1611,7 +1611,7 @@ function renderAssignment(item, withStatus, onChange, focusActualFor) {
       `${item.a_plus ? 'disabled ' : ''}` +
       `aria-label="${item.a_plus ? '已奖励宝石, 每条作业只能奖励一次' : '奖励 1 颗宝石'}" ` +
       `title="${item.a_plus ? '每条作业只能奖励一次' : '奖励 1 颗宝石'}">` +
-      `<img class="gem-ico" src="/static/assets/gems/gem.svg" alt="" aria-hidden="true">` +
+      `<img class="gem-ico" src="/static/assets/gems/gem.webp" alt="" aria-hidden="true">` +
       `<span>${item.a_plus ? '已奖励' : '奖励'}</span></button>`
     );
     if (!item.a_plus) gemBtn.addEventListener('click', () => awardGem(item, gemBtn));

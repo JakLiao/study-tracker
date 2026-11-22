@@ -49,8 +49,8 @@ function renderPetPage(root) {
           ${p.completed_count ? `<p class="pet-sub">已养成 ${p.completed_count} 只九尾狐</p>` : ''}
         </div>
         <div class="pet-wallet">
-          <span class="gem-pill">${_petImg(PET_ASSET + '/gems/gem.svg', '宝石', 'gem-ico')} ${p.gem_balance}</span>
-          <span class="pet-item">能量石 ${p.energy_stones}</span>
+          <span class="gem-pill">${_petImg(PET_ASSET + '/gems/gem.webp', '宝石', 'gem-ico')} ${p.gem_balance}</span>
+          <span class="pet-item">${_petImg(PET_ASSET + '/items/energy_stone.webp', '能量石', 'gem-ico')} 能量石 ${p.energy_stones}</span>
           <span class="pet-item">创世雷 ${p.has_thunder ? 1 : 0}</span>
         </div>
       </header>
@@ -158,7 +158,7 @@ function _shopHtml() {
         <h3>神秘商人</h3>
         <p class="muted">“用宝石换点让小家伙长大的东西吧。”</p>
       </div>
-      <span class="gem-pill">${_petImg(PET_ASSET + '/gems/gem.svg', '宝石', 'gem-ico')} ${balance}</span>
+      <span class="gem-pill">${_petImg(PET_ASSET + '/gems/gem.webp', '宝石', 'gem-ico')} ${balance}</span>
     </div>
     ${balance < 0 ? '<p class="gem-debt">宝石透支了，先去赚宝石再来兑换。</p>' : ''}
     <div class="shop-grid">
@@ -456,7 +456,7 @@ async function awardGem(item, btn) {
   // 按钮顺序还随平台变。这里也把焦点默认放在「取消」上, 防误触。
   const ok = await confirmDialog({
     title: '奖励宝石',
-    iconHtml: '<img class="confirm-gem" src="/static/assets/gems/gem.svg" alt="">',
+    iconHtml: '<img class="confirm-gem" src="/static/assets/gems/gem.webp" alt="">',
     lead: '确认给这条作业奖励 1 颗宝石？',
     target: item.task_name,
     subject: item.subject || '',
@@ -472,7 +472,7 @@ async function awardGem(item, btn) {
     btn.setAttribute('aria-label', '已奖励宝石, 每条作业只能奖励一次');
     btn.title = '每条作业只能奖励一次';
     btn.innerHTML =
-      '<img class="gem-ico" src="/static/assets/gems/gem.svg" alt="" aria-hidden="true">' +
+      '<img class="gem-ico" src="/static/assets/gems/gem.webp" alt="" aria-hidden="true">' +
       '<span>已奖励</span>';
     toast(r.granted === false ? '这颗宝石已经发过了' : '已奖励 1 颗宝石');
   } catch (e) {
@@ -514,7 +514,7 @@ function renderGemsPage(root) {
           <p class="muted">A+ 发 1 颗；课堂、测验、表扬可以一次发多颗。</p>
         </div>
         <div class="gem-balance">
-          ${_petImg(PET_ASSET + '/gems/gem.svg', '宝石', 'gem-ico')}
+          ${_petImg(PET_ASSET + '/gems/gem.webp', '宝石', 'gem-ico')}
           <strong>${data.balance}</strong>
           <span>今日 +${data.today_earned}</span>
         </div>
