@@ -289,6 +289,20 @@ def test_week_plan_has_seven_days_and_week_bounds(app_client):
     assert w["daily_load_limit"] == 120
 
 
+def test_daily_load_limit_is_configurable(app_client):
+    """daily_load_limit 必须在设置白名单里, 改完周计划立即生效."""
+    r = app_client.patch("/api/settings/daily_load_limit", json={"value": "90"})
+    assert r.status_code == 200
+    w = _week(app_client, _today().isoformat())
+    assert w["daily_load_limit"] == 90
+
+
+def test_daily_load_limit_rejects_non_integer(app_client):
+    r = app_client.patch("/api/settings/daily_load_limit", json={"value": "abc"})
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4013"
+
+
 def test_week_plan_load_counts_slot_and_plan(app_client):
     """负荷 = 课表分钟 + 未生成计划项预估."""
     today = _today()

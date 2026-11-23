@@ -20,6 +20,7 @@ def seed_settings() -> None:
         "task_type_baseline_minutes": json.dumps(config.DEFAULT_TASK_TYPE_BASELINE, ensure_ascii=False),
         "school_dismiss_time": config.DEFAULT_SCHOOL_DISMISS,
         "dinner_time": config.DEFAULT_DINNER,
+        "daily_load_limit": str(config.DEFAULT_DAILY_LOAD_MINUTES),
         "ai_model_version": config.MINIMAX_MODEL,
     }
     with get_conn() as conn:

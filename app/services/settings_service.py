@@ -16,6 +16,7 @@ ALLOWED_KEYS = frozenset({
     "task_type_baseline_minutes",
     "school_dismiss_time",
     "dinner_time",
+    "daily_load_limit",
     "ai_model_version",
 })
 
@@ -64,6 +65,15 @@ def update_setting(key: str, raw_value: str) -> dict:
             datetime.strptime(value, "%H:%M")
         except ValueError as e:
             raise BadSettingValueError(f"{key} 必须为 HH:MM 格式") from None
+    if key == "daily_load_limit":
+        # 周计划按它判断"超载", 存成非整数会让 _load_limit 静默回退默认值,
+        # 家长以为改了其实没生效 —— 在这里就拒掉。
+        try:
+            limit = int(value)
+        except ValueError:
+            raise BadSettingValueError("daily_load_limit 必须是整数分钟") from None
+        if not 1 <= limit <= 1440:
+            raise BadSettingValueError(f"daily_load_limit 必须在 1~1440 分钟, 当前是 {limit}")
     now = datetime.now(timezone.utc)
     with get_conn() as conn:
         conn.execute("BEGIN")

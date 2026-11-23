@@ -92,8 +92,7 @@ DEFAULT_SCHOOL_DISMISS = "16:30"
 DEFAULT_DINNER = "18:30"
 DEFAULT_GRADE = "3"
 # M5 每日负荷上限 (分钟): 课表 + 未完成任务预估超过它就在周计划页标"超载"。
-# 不写进 settings 默认种子: 该值目前只在周计划页读取, 家长想调再手动
-# 往 settings 里加一条 daily_load_limit 即可, 不必为它加一行设置界面。
+# 通过 settings 的 daily_load_limit 覆盖, 家长可在设置页直接调。
 DEFAULT_DAILY_LOAD_MINUTES = 120
 
 SUBJECTS = ("语文", "数学", "英语")

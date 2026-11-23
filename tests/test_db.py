@@ -39,6 +39,7 @@ def test_seed_writes_defaults(isolated_db):
         "task_type_baseline_minutes",
         "school_dismiss_time",
         "dinner_time",
+        "daily_load_limit",
         "ai_model_version",
     ):
         assert k in keys, f"缺默认设置: {k}"
@@ -52,4 +53,4 @@ def test_seed_is_idempotent(isolated_db):
     seed_settings()
     with psycopg.connect(isolated_db, row_factory=tuple_row) as conn:
         count = conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0]
-    assert count == 6
+    assert count == 7

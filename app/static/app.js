@@ -5943,6 +5943,7 @@ async function openPlanItemModal(item) {
 // 这里给常见项配中文名。原始键仍以小字 code 显示在下方, 便于对照与排错。
 const SETTING_LABELS = {
   ai_model_version: 'AI 模型版本',
+  daily_load_limit: '每日负荷上限（分钟）',
   dinner_time: '晚餐时间',
   grade: '年级',
   school_dismiss_time: '放学时间',
