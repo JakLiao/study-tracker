@@ -82,3 +82,6 @@ st-t.txt
 
 # IDE 自己的工作目录 (.trae/documents 是 Trae 的草稿区, 同 .superpowers/)
 .trae/
+
+# 参赛报名草稿 (个人填写内容, 只留本地, 不入库)
+TRAE好应用大赏赛-报名草稿.md
