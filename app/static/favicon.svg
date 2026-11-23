@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="作业小助手">
+  <!-- 站点图标 (2026-11-23 第二版): 摊开的红色课本 + 斜放的暖金色铅笔。
+       三层厚度: 白色书页在最上层露出 → 红色封面 → 更深的描边。
+       铅笔外围留一圈白色间隙, 缩到 16px 时轮廓不会和红色书页糊在一起。 -->
+  <defs>
+    <linearGradient id="bk-left" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#96150A" stop-opacity="0" />
+      <stop offset="0.5" stop-color="#8E1108" stop-opacity=".2" />
+      <stop offset="1" stop-color="#690A04" stop-opacity=".5" />
+    </linearGradient>
+    <linearGradient id="bk-gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFD34E" />
+      <stop offset="0.55" stop-color="#FBC02D" />
+      <stop offset="1" stop-color="#EFA00F" />
+    </linearGradient>
+    <linearGradient id="bk-metal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#EDEFF1" />
+      <stop offset="1" stop-color="#B9BEC4" />
+    </linearGradient>
+    <linearGradient id="bk-butt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F7B52B" />
+      <stop offset="1" stop-color="#D98E0C" />
+    </linearGradient>
+    <filter id="bk-blur" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="1.3" />
+    </filter>
+
+    <path id="bk-book-body"
+          d="M11.6 22.4C11 23.2 10.8 24.2 10.8 25.2V42.9
+             C10.8 45.4 12.3 47.1 14.7 47.6C20.2 48.7 26.1 49.5 30.7 50.3
+             C31.4 50.45 32.6 50.45 33.3 50.3C37.9 49.5 43.8 48.7 49.3 47.6
+             C51.7 47.1 53.2 45.4 53.2 42.9V25.2C53.2 23.5 52.2 22 50.5 21.6
+             C45.5 19.9 37.6 20.3 33.2 24.2C32.8 24.7 32.4 25.4 32 25.8
+             C31.6 25.4 31.2 24.7 30.8 24.2C26.4 20.3 18.5 19.9 13.5 21.6
+             C12.6 21.9 11.9 22.1 11.6 22.4Z" />
+    <clipPath id="bk-book-clip">
+      <use href="#bk-book-body" />
+    </clipPath>
+
+    <path id="bk-pencil-body"
+          d="M-11.1 0L-7.6-3.2H9.6Q11.1-3.2 11.1-1.6V1.6Q11.1 3.2 9.6 3.2H-7.6Z" />
+    <clipPath id="bk-pencil-clip">
+      <use href="#bk-pencil-body" />
+    </clipPath>
+  </defs>
+
+  <rect width="64" height="64" rx="15" fill="#FAF4E6" />
+
+  <!-- 书本下方极浅的一层投影 -->
+  <ellipse cx="32" cy="51.8" rx="16.2" ry="2.4" fill="#8A6A3F" opacity=".12"
+           filter="url(#bk-blur)" />
+
+  <!-- 1. 白色书页: 与封面同形, 整体上移, 只在顶边露出一道白 -->
+  <use href="#bk-book-body" y="-3" fill="#FFFFFF" />
+
+  <!-- 2. 正红封面 + 更深的描边 (厚度感) -->
+  <use href="#bk-book-body" fill="#E23A2C" stroke="#A3180E" stroke-width="1.15"
+       stroke-linejoin="round" />
+
+  <!-- 3. 左侧书页的暗红阴影 (靠书脊与外沿更深) -->
+  <g clip-path="url(#bk-book-clip)">
+    <rect x="0" y="0" width="32" height="64" fill="url(#bk-left)" />
+    <rect x="28.8" y="24" width="3.2" height="26.8" fill="#8E1108" opacity=".24" />
+    <rect x="10.8" y="22" width="2.4" height="26" fill="#690A04" opacity=".18" />
+  </g>
+
+  <!-- 书脊折痕与右侧受光的窄边 -->
+  <path d="M32 25.8V50.2" fill="none" stroke="#7C110B" stroke-width=".9"
+        stroke-linecap="round" opacity=".9" />
+  <path d="M32.95 26.4V49.6" fill="none" stroke="#FF8A70" stroke-width=".6"
+        stroke-linecap="round" opacity=".35" />
+
+  <!-- 4. 铅笔: 先铺一圈白色间隙, 再叠彩色分段 -->
+  <g transform="translate(46 39.6) rotate(-45)">
+    <use href="#bk-pencil-body" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="2.4"
+         stroke-linejoin="round" />
+
+    <g clip-path="url(#bk-pencil-clip)">
+      <!-- 黄色笔杆 -->
+      <rect x="-7.6" y="-3.2" width="14" height="6.4" fill="url(#bk-gold)" />
+      <!-- 笔杆高光 -->
+      <rect x="-7.4" y="-2.55" width="13.3" height=".9" rx=".45" fill="#FFE691"
+            opacity=".8" />
+      <!-- 削出的木头 -->
+      <path d="M-11.1 0L-7.6-3.2V3.2Z" fill="#F5D7A2" />
+      <!-- 笔芯 -->
+      <path d="M-11.1 0L-9.7-.9V.9Z" fill="#3A3431" />
+      <!-- 金属箍 -->
+      <rect x="6.4" y="-3.2" width="2.2" height="6.4" fill="url(#bk-metal)" />
+      <path d="M7.05-3.2V3.2M7.95-3.2V3.2" stroke="#9AA0A6" stroke-width=".45" />
+      <!-- 笔尾 (暖金圆头) -->
+      <path d="M8.6-3.2H9.6Q11.1-3.2 11.1-1.6V1.6Q11.1 3.2 9.6 3.2H8.6Z"
+            fill="url(#bk-butt)" />
+    </g>
+  </g>
+</svg>
