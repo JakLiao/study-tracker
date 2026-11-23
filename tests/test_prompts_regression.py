@@ -173,3 +173,34 @@ def test_real_split_sample_builds_without_error():
     msgs = build_messages(raw, today=__import__("datetime").date(2026, 9, 29))
     assert len(msgs) == 2
     assert raw in msgs[1]["content"]
+
+
+# ====== 场景 F: 课堂内容 / 当天学习不算作业 (2026-11-23 家长反馈) ======
+
+def test_prompt_only_parses_homework_not_classwork():
+    """「课堂内容 / 学习内容」是已经学过的, 一条都不该输出."""
+    content = build_messages("x")[0]["content"]
+    # 两段标题必须同时出现, 让模型学会按标题切段
+    assert "课堂内容" in content
+    assert "学习内容" in content
+    assert "课后任务" in content
+    # 近义标题必须区分: 学习内容=不用做, 学习任务=作业
+    assert "学习任务" in content
+    assert "一条都不要输出" in content
+
+
+def test_prompt_includes_2026_11_23_classwork_sample():
+    """11.13 数学原句必须进 prompt, 覆盖"课堂内容 + 课后任务"混排场景."""
+    content = build_messages("x")[0]["content"]
+    assert "限时计算+书本P55-56" in content
+    assert "订限时计算+补全课堂笔记" in content
+    # "+" 也是连接词, 必须给出拆分示例
+    assert '"订限时计算" + "补全课堂笔记"' in content
+
+
+def test_real_1113_sample_builds_without_error():
+    from tests.fixtures.real_notifications import NOTIFICATION_1113_MATH
+
+    msgs = build_messages(NOTIFICATION_1113_MATH)
+    assert len(msgs) == 2
+    assert NOTIFICATION_1113_MATH in msgs[1]["content"]

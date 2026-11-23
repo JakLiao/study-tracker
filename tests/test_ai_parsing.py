@@ -312,3 +312,25 @@ def test_date_prefix_not_split():
     items = parse_ai_response(json.dumps([_one_item("10月13日，完成订正错题")], ensure_ascii=False))
     assert len(items) == 1
     assert items[0]["task_name"] == "10月13日，完成订正错题"
+
+
+# ====== "+" 连接的两项独立作业 (2026-11-23 家长反馈) ======
+# 报障原句: "1.订限时计算+补全课堂笔记。" 被 AI 合并成 1 条, 应拆成 2 条。
+
+def test_plus_conjunction_splits_two_tasks():
+    items = parse_ai_response(json.dumps(
+        [_one_item("订限时计算+补全课堂笔记")], ensure_ascii=False))
+    assert [it["task_name"] for it in items] == ["订限时计算", "补全课堂笔记"]
+
+
+def test_fullwidth_plus_conjunction_splits():
+    items = parse_ai_response(json.dumps(
+        [_one_item("订限时计算＋补全课堂笔记")], ensure_ascii=False))
+    assert [it["task_name"] for it in items] == ["订限时计算", "补全课堂笔记"]
+
+
+def test_plus_arithmetic_not_split():
+    """算式里的加号不是连接词: 右半句不以动作词开头时原样保留."""
+    items = parse_ai_response(json.dumps([_one_item("计算20+30")], ensure_ascii=False))
+    assert len(items) == 1
+    assert items[0]["task_name"] == "计算20+30"
