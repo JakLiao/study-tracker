@@ -15,12 +15,14 @@
 """
 from __future__ import annotations
 
+import threading
 from datetime import date, datetime, timedelta
 
 import psycopg
 from psycopg.rows import dict_row
 
 from app import config
+from app.services import assignment_service
 
 
 def _today() -> date:
@@ -526,3 +528,101 @@ def test_reflection_tags_can_be_cleared(app_client):
         "date": d, "difficulty": "hard", "mood": "bad", "tags": [],
     })
     assert app_client.get(f"/api/daily-wrap?date={d}").json()["reflection"]["tags"] == []
+
+
+# ====== 8. 家长端 / 孩子端并发改同一条作业 ======
+#
+# 两端共用 PATCH /assignments/{id}/status, 完全可能同时点: 孩子点"完成"
+# 的那一刻, 家长正在点"今天不做"。旧实现先在事务外 SELECT 再更新, 两个
+# 请求会读到同一个旧状态, 结果一边发星、另一边把状态覆盖成 skipped ——
+# 账本与状态对不上。这里用两个线程真正并发地调服务层, 锁住"锁行再判断"
+# 这条约束。
+
+def _run_concurrently(*fns) -> list[Exception]:
+    """让多个函数尽量同时开跑, 返回各自抛出的异常."""
+    barrier = threading.Barrier(len(fns))
+    errors: list[Exception] = []
+
+    def run(fn):
+        try:
+            barrier.wait(timeout=10)
+            fn()
+        except Exception as e:  # noqa: BLE001 - 收集起来在主线程断言
+            errors.append(e)
+
+    threads = [threading.Thread(target=run, args=(fn,)) for fn in fns]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=15)
+    return errors
+
+
+def _ledger_for(assignment_id: int) -> list[dict]:
+    return [r for r in _ledger_rows() if r["assignment_id"] == assignment_id]
+
+
+def test_concurrent_double_done_awards_only_one_star(app_client):
+    """两端同时把同一条作业标完成 -> 只发一颗星, 不会重复发."""
+    today = _today().isoformat()
+    _add(app_client, today, "留一条不做的数学作业")
+    aid = _add(app_client, today, "语文作业")
+
+    errors = _run_concurrently(
+        lambda: assignment_service.update_status(aid, "done"),
+        lambda: assignment_service.update_status(aid, "done"),
+    )
+    assert errors == []
+
+    rows = _ledger_for(aid)
+    assert len(rows) == 1
+    assert rows[0]["reason"] == "earn_task"
+    assert _stars(app_client)["balance"] == 1
+
+
+def test_concurrent_done_and_skip_keeps_ledger_consistent(app_client):
+    """完成与跳过同时发生 -> 最终状态和星星账本必须自洽.
+
+    谁最后写入都可以 (单人家庭里这是同一天的两端, 后到的动作代表最新意愿),
+    但"状态是 skipped 却留着完成星星"这种组合不能出现。
+    """
+    today = _today().isoformat()
+    _add(app_client, today, "留一条不做的数学作业")
+    aid = _add(app_client, today, "语文作业")
+
+    errors = _run_concurrently(
+        lambda: assignment_service.update_status(aid, "done"),
+        lambda: assignment_service.update_status(aid, "skipped"),
+    )
+    assert errors == []
+
+    status = next(
+        i for i in app_client.get(f"/api/assignments?date={today}").json()["items"]
+        if i["id"] == aid
+    )["status"]
+    stars = _ledger_for(aid)
+    assert status in ("done", "skipped")
+    assert len(stars) == (1 if status == "done" else 0)
+
+
+def test_concurrent_last_two_done_still_awards_all_done_bonus(app_client):
+    """当天最后两条必做同时完成 -> 全勤奖不能漏发, 也不能发两次.
+
+    两条作业在不同行上, 只锁各自的行挡不住: 双方都看不到对方未提交的
+    done, 于是都认为"还没全完成"。按孩子串行化后, 后提交的一方能看到
+    完整结果, 全勤奖正好发一次。
+    """
+    today = _today().isoformat()
+    a = _add(app_client, today, "并发作业 A")
+    b = _add(app_client, today, "并发作业 B")
+
+    errors = _run_concurrently(
+        lambda: assignment_service.update_status(a, "done"),
+        lambda: assignment_service.update_status(b, "done"),
+    )
+    assert errors == []
+
+    bonuses = [r for r in _ledger_rows() if r["reason"] == "bonus_all_done"]
+    assert len(bonuses) == 1
+    # 两条作业各 1 星 + 一次全勤 3 星
+    assert _stars(app_client)["balance"] == 5

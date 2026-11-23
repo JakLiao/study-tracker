@@ -516,18 +516,32 @@ def update_status(assignment_id: int, new_status: str) -> dict:
         raise BadStatusError(f"status 必须是 {config.STATUSES}")
     family_id = default_family_id()
     with get_conn() as conn:
-        row = conn.execute(
-            "SELECT status, due_date, child_id FROM assignments WHERE id = %s AND family_id = %s",
-            (assignment_id, family_id),
-        ).fetchone()
-        if not row:
-            raise AssignmentNotFoundError()
-        old_status = row["status"]
-        if old_status == new_status:
-            return {"id": assignment_id, "status": new_status}
-        now = datetime.now(timezone.utc)
         conn.execute("BEGIN")
         try:
+            # 家长端和孩子端可能同时操作同一条作业, 所以状态必须"锁住再判断":
+            # 旧实现先在事务外 SELECT, 两个请求会同时读到 'todo', 一个发奖
+            # (done), 另一个随后覆盖成 skipped —— 最终状态与星星/宝石账本
+            # 对不上, 而且谁也说不清这 1 颗星是怎么来的。FOR UPDATE 让第二个
+            # 请求等第一个提交后再读, 它看到的就是最新状态: 同为 done 则原地
+            # 返回 (幂等, 不会重复发奖); 状态不同则按真实旧值做撤销/发放。
+            row = conn.execute(
+                "SELECT status, due_date, child_id FROM assignments "
+                "WHERE id = %s AND family_id = %s FOR UPDATE",
+                (assignment_id, family_id),
+            ).fetchone()
+            if not row:
+                raise AssignmentNotFoundError()
+            old_status = row["status"]
+            if old_status == new_status:
+                conn.execute("COMMIT")
+                return {"id": assignment_id, "status": new_status}
+            # 全勤奖 / 连续天数要读"当天其它作业"的状态, 只锁本条作业挡不住
+            # 两条不同作业同时完成: 双方都看不到对方未提交的 done, 于是都
+            # 判定"还没全完成", 全勤奖直接漏发。按孩子串行化这些联动写入。
+            # 锁顺序固定为「作业行 -> 孩子行」, 与 gem_service.award_plus 一致,
+            # 避免两条路径反向持锁造成死锁。
+            gem_service.lock_child(conn, family_id, int(row["child_id"]))
+            now = datetime.now(timezone.utc)
             # 从 done 退回未完成状态时, 必须清掉 actual_minutes。
             # 否则会出现"待办作业却显示耗时 30 分"的矛盾展示,
             # 且这 30 分会混进周复盘统计, 污染估时偏差分析。
@@ -579,17 +593,25 @@ def update_completion(assignment_id: int, actual_minutes: int) -> dict:
         raise MinutesOutOfRangeError("actual_minutes 必须在 0~240 之间")
     family_id = default_family_id()
     with get_conn() as conn:
-        row = conn.execute(
-            "SELECT status, actual_minutes, due_date, child_id FROM assignments "
-            "WHERE id = %s AND family_id = %s",
-            (assignment_id, family_id),
-        ).fetchone()
-        if not row:
-            raise AssignmentNotFoundError()
-        old_val = str(row["actual_minutes"]) if row["actual_minutes"] is not None else None
-        now = datetime.now(timezone.utc)
         conn.execute("BEGIN")
         try:
+            # 与状态切换共用同一把行锁: 若另一端正在把这条作业改回 todo,
+            # 这里必须等它提交后再写用时, 否则会出现「待办却带着 30 分钟实耗」
+            # 的矛盾数据 (done->todo 会清空 actual_minutes, 先后顺序不同
+            # 结果会完全相反)。
+            row = conn.execute(
+                "SELECT status, actual_minutes, due_date, child_id FROM assignments "
+                "WHERE id = %s AND family_id = %s FOR UPDATE",
+                (assignment_id, family_id),
+            ).fetchone()
+            if not row:
+                raise AssignmentNotFoundError()
+            old_val = str(row["actual_minutes"]) if row["actual_minutes"] is not None else None
+            now = datetime.now(timezone.utc)
+            if row["status"] == "done":
+                # 下面补发星时可能读当天其它作业的全勤状态, 按孩子串行化,
+                # 锁顺序与 update_status 一致 (作业行 -> 孩子行)。
+                gem_service.lock_child(conn, family_id, int(row["child_id"]))
             conn.execute(
                 "UPDATE assignments SET actual_minutes = %s, updated_at = %s WHERE id = %s",
                 (actual_minutes, now, assignment_id),
@@ -768,16 +790,19 @@ def edit_assignment(assignment_id: int, edit: AssignmentEdit) -> dict:
 def delete_assignment(assignment_id: int) -> dict:
     family_id = default_family_id()
     with get_conn() as conn:
-        row = conn.execute(
-            "SELECT status FROM assignments WHERE id = %s AND family_id = %s",
-            (assignment_id, family_id),
-        ).fetchone()
-        if not row:
-            raise AssignmentNotFoundError()
-        if row["status"] == "done":
-            raise DeleteDoneForbiddenError()
         conn.execute("BEGIN")
         try:
+            # 锁住再判: 另一端可能正在把这条作业标记完成。若在事务外读 status,
+            # 两边会同时看到 todo 然后一侧删除、一侧完成 —— 已完成的作业被删掉,
+            # 星星/宝石却已经发出, 账本上留下一条指向不存在作业的记录。
+            row = conn.execute(
+                "SELECT status FROM assignments WHERE id = %s AND family_id = %s FOR UPDATE",
+                (assignment_id, family_id),
+            ).fetchone()
+            if not row:
+                raise AssignmentNotFoundError()
+            if row["status"] == "done":
+                raise DeleteDoneForbiddenError()
             _log(conn, assignment_id, "deleted", row["status"], None)
             conn.execute("DELETE FROM assignments WHERE id = %s", (assignment_id,))
             conn.execute("COMMIT")
