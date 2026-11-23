@@ -29,8 +29,15 @@
 .pet-art--fox { width: 240px; height: 240px; }
 .pet-progress { width: min(280px, 90%); height: 10px; border-radius: 999px; background: #efe3cc; overflow: hidden; }
 .pet-progress > div { height: 100%; background: linear-gradient(90deg, #f6c453, #e89b2f); transition: width .25s; }
+/* 「还差 N 颗」: 数字用高亮胶囊标出来, 让孩子一眼看到离下一条尾巴还有多远 */
+.pet-remain-line { margin: 0; color: #8a7964; }
+.pet-remain {
+  display: inline-block; margin: 0 2px; padding: 1px 7px; border-radius: 8px;
+  background: #fff0d2; color: #c46c05; font-size: 1.18em; font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
 .pet-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 6px; }
-.pet-page .primary, .gem-page .primary, .pet-overlay .primary, .gem-overlay .primary {
+.pet-page .primary, .gem-page .primary, .pet-overlay .primary, .clip-overlay .primary {
   border: 0; border-radius: 12px; padding: 10px 16px; background: #e89b2f; color: #fff;
   font-weight: 800; cursor: pointer;
 }
@@ -72,7 +79,7 @@
   position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center;
   padding: 20px; background: rgba(46, 35, 22, .55); backdrop-filter: blur(3px);
 }
-.hatch-card, .cert-modal, .gem-overlay__card {
+.hatch-card, .cert-modal, .clip-card {
   position: relative; width: min(360px, 92vw); max-height: 90vh; overflow: auto;
   border-radius: 20px; background: #fffdf7; padding: 18px; text-align: center;
   box-shadow: 0 24px 60px rgba(0,0,0,.25);
@@ -84,29 +91,20 @@
 .hatch-stage { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .hatch-egg { width: 190px; height: 190px; object-fit: contain; animation: pet-float 1.8s ease-in-out infinite; }
 .hatch-fox { width: 220px; height: 220px; object-fit: contain; animation: pet-pop .4s ease-out; }
-/* 尾巴升级弹窗: 中间是进化动画位, 现在先用空占位占住, 之后直接换成自动播放的视频 */
-.evolve-card {
-  position: relative; width: min(360px, 100%); padding: 18px; box-sizing: border-box;
-  border-radius: 20px; background: #fffdf7; text-align: center;
-  box-shadow: 0 24px 60px rgba(0,0,0,.25);
-}
-.evolve-stage {
-  position: relative; display: grid; place-items: center; overflow: hidden;
-  width: 100%; aspect-ratio: 16 / 9; margin-bottom: 14px;
-  border-radius: 14px; border: 2px dashed #e6d0a4;
-  background: radial-gradient(circle at 50% 45%, #fff3d4, #fbe6bd 70%, #f7ddb0);
-}
-.evolve-stage::before {
-  content: ""; position: absolute; inset: 0; transform: translateX(-120%);
-  background: linear-gradient(100deg, transparent 34%, rgba(255, 255, 255, .6) 50%, transparent 66%);
-  animation: evolve-sheen 2.6s ease-in-out infinite;
-}
-.evolve-stage__hint { position: relative; font-size: 12px; letter-spacing: .28em; text-indent: .28em; color: #b9955e; }
-.evolve-eyebrow { margin: 0; font-size: 12px; letter-spacing: .3em; text-indent: .3em; color: #b8791e; }
-.evolve-card h3 { margin: 6px 0 4px; font-size: 20px; color: #6b4a1c; }
-.evolve-card .muted { margin: 0; }
-.evolve-card .primary { margin-top: 14px; }
-@keyframes evolve-sheen { 0% { transform: translateX(-120%); } 60%, 100% { transform: translateX(120%); } }
+/* 视频弹窗 (宝石到账 / 灵狐进食共用): 视频撑满卡片, 下方按需接说明与按钮 */
+.clip-overlay { position: fixed; inset: 0; z-index: 1250; display: grid; place-items: center; background: rgba(20, 16, 10, .65); }
+.clip-video { width: 100%; max-height: 56vh; border-radius: 14px; background: #000; }
+.clip-intro { display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 6px; }
+.clip-intro__img { width: 132px; height: 132px; object-fit: contain; animation: pet-pop .5s ease-out; }
+.clip-fallback { display: none; font-size: 88px; animation: pet-pop .6s ease-out; }
+.clip-fallback.is-on { display: block; }
+.clip-fallback img { width: 132px; height: 132px; object-fit: contain; }
+.clip-caption { padding-top: 10px; }
+.clip-caption h3 { margin: 2px 0; font-size: 19px; color: #6b4a1c; }
+.clip-caption .muted { margin: 0; }
+.clip-eyebrow { margin: 0; font-size: 12px; letter-spacing: .3em; text-indent: .3em; color: #b8791e; }
+.gem-plus { margin: 10px 0 4px; color: #b8791e; font-size: 22px; font-weight: 800; }
+.clip-actions { display: block; margin-top: 10px; }
 /* 毕业证书: 红色烫金封面做底图, 动态内容压在下方留白处 */
 .cert-overlay { background: rgba(28, 8, 10, .66); }
 .cert-modal {
@@ -169,14 +167,6 @@
   from { opacity: 0; transform: translateY(14px) scale(.96); }
   to { opacity: 1; transform: none; }
 }
-.gem-overlay { position: fixed; inset: 0; z-index: 1250; display: grid; place-items: center; background: rgba(20, 16, 10, .65); }
-.gem-video { width: 100%; max-height: 56vh; border-radius: 14px; background: #000; }
-.gem-intro { display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 6px; }
-.gem-intro__img { width: 132px; height: 132px; object-fit: contain; animation: pet-pop .5s ease-out; }
-.gem-fallback { display: none; font-size: 88px; animation: pet-pop .6s ease-out; }
-.gem-fallback.is-on { display: block; }
-.gem-plus { margin: 10px 0 4px; color: #b8791e; font-size: 22px; font-weight: 800; }
-.gem-actions { display: block; }
 .is-missing { opacity: .35; outline: 2px dashed #d8c8aa; }
 @keyframes pet-float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
 @keyframes pet-pop { from { transform: scale(.7); opacity: 0; } to { transform: scale(1); opacity: 1; } }

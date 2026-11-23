@@ -124,7 +124,7 @@ function _petHtml() {
                 `${p.tails} 尾灵狐`, 'pet-art pet-art--fox')}
       <h3>${p.maxed ? '九尾圆满' : `${p.tails} 尾灵狐`}</h3>
       <div class="pet-progress"><div style="width:${pct}%"></div></div>
-      <p class="muted">${p.maxed ? '灵狐已臻九尾，圆满化形' : `再以 ${remain} 颗能量石滋养，可新生第 ${next} 条尾巴`}</p>
+      <p class="pet-remain-line">${p.maxed ? '灵狐已臻九尾，圆满化形' : `还差 <b class="pet-remain">${remain} 颗</b>能量石，可新生第 ${next} 条尾巴`}</p>
       <div class="pet-actions">${feed}${goStones}</div>
     </div>`;
 }
@@ -236,14 +236,14 @@ async function _feedPet(btn) {
     return;
   }
   _petData = p;
-  // 先刷新背后的页面, 再弹升级层: 关掉弹窗时看到的就是长出新尾巴的狐狸。
+  // 先刷新背后的页面, 再弹进食动画: 关掉弹窗时看到的就是新的尾巴进度。
   try {
     await _reloadPetData();
   } catch (e) {
     // 喂养已经成功, 只是刷新失败: 用已有数据重画, 别把成功说成失败。
     renderPetPage(document.getElementById('view-pet'));
   }
-  if (p.tails > prevTails) await _showTailUp(p.tails, p.maxed);
+  await _playFeedClip(p, prevTails);
   if (p.earned_certificate) _showCertificate(p.earned_certificate);
 }
 
@@ -372,27 +372,78 @@ function _showCertificate(cert) {
   overlay.querySelector('[data-cert-done]').addEventListener('click', () => overlay.remove());
 }
 
-// 尾巴升级弹窗: 中间是进化动画位, 现在先用空占位, 之后替换成自动播放的视频。
-// 返回 Promise, 喂养流程等它关掉后再弹毕业证书, 两个弹层不会叠在一起。
-function _showTailUp(tails, maxed) {
+// 视频弹窗: 宝石到账和灵狐进食共用同一套「首帧 → 播放 → 自动关闭」的骨架。
+// - 不传 autoPlay: 弹层停在首帧, 等孩子点 CTA 再播 (宝石到账, 免得动画提前演完)。
+// - autoPlay: 打开即播 (喂养按钮本身就是用户手势, 不再多要一次确认)。
+// 视频缺失 / 加载失败 / 弱网卡住时退回 fallbackHtml, 1.2 秒后自动关闭, 不阻塞流程。
+function _playClipModal(opts) {
   const overlay = el(`
-    <div class="pet-overlay">
-      <div class="evolve-card">
-        <div class="evolve-stage" aria-label="灵狐化形之景">
-          <span class="evolve-stage__hint">化形之景</span>
-        </div>
-        <p class="evolve-eyebrow">${maxed ? '终极化形' : '灵狐进阶'}</p>
-        <h3>${maxed ? '九尾圆满' : `新生第 ${tails} 尾`}</h3>
-        <p class="muted">${maxed ? '灵狐已臻九尾，圆满化形' : '灵狐又添一分灵韵'}</p>
-        <button class="primary" data-evolve-done="1">继续修行</button>
+    <div class="clip-overlay">
+      <div class="clip-card">
+        <video class="clip-video" src="${opts.src}" muted playsinline preload="auto"></video>
+        ${opts.introHtml ? `<div class="clip-intro">${opts.introHtml}</div>` : ''}
+        <div class="clip-fallback" aria-hidden="true">${opts.fallbackHtml || ''}</div>
+        ${opts.captionHtml ? `<div class="clip-caption">${opts.captionHtml}</div>` : ''}
+        ${opts.ctaText ? `<div class="clip-actions"><button class="primary" data-clip-done="1">${opts.ctaText}</button></div>` : ''}
       </div>
     </div>`);
   document.body.appendChild(overlay);
+  const video = overlay.querySelector('video');
+  const intro = overlay.querySelector('.clip-intro');
+  const caption = overlay.querySelector('.clip-caption');
+  const fallback = overlay.querySelector('.clip-fallback');
+  const actions = overlay.querySelector('.clip-actions');
+  const btn = overlay.querySelector('[data-clip-done]');
+  let done = false;
+  let broken = false;
+  let timer = null;
+
   return new Promise(resolve => {
-    overlay.querySelector('[data-evolve-done]').addEventListener('click', () => {
+    const close = () => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
       overlay.remove();
       resolve();
+    };
+    const showFallback = () => {
+      if (done) return;
+      if (intro) intro.style.display = 'none';
+      if (caption) caption.style.display = 'none';
+      if (actions) actions.style.display = 'none';
+      video.style.display = 'none';
+      fallback.classList.add('is-on');
+      timer = setTimeout(close, 1200);
+    };
+    const play = () => {
+      if (done) return;
+      if (intro) intro.style.display = 'none';
+      if (actions) actions.style.display = 'none';
+      if (broken) { showFallback(); return; }
+      // 首帧迟迟不来 (弱网) 也要有兜底, 不让孩子卡在黑屏上。
+      timer = setTimeout(showFallback, 6000);
+      const playPromise = video.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(showFallback);
+      }
+    };
+
+    // 有些浏览器 preload 完会停在黑屏, 显式定位到第 0 帧。
+    video.addEventListener('loadeddata', () => {
+      try { video.currentTime = 0; } catch (e) { /* 忽略 */ }
     });
+    video.addEventListener('error', () => {
+      if (done) return;
+      broken = true;
+      video.style.display = 'none';
+      if (opts.autoPlay) { showFallback(); return; }
+      // 首帧加载失败时用静态图顶上, 仍然等孩子点 CTA。
+      overlay.querySelectorAll('.clip-intro img').forEach(img => { img.hidden = false; });
+    });
+    video.addEventListener('ended', close);
+
+    if (btn) btn.addEventListener('click', () => { btn.disabled = true; play(); });
+    if (opts.autoPlay) play();
   });
 }
 
@@ -407,72 +458,34 @@ function _maybePlayGemAnimation(balance) {
 }
 
 function _playGemAnimation(delta) {
-  // 弹层先停在动画首帧 (宝箱里的宝石), 视频保持暂停; 等孩子点下「收下」
-  // 再从头播放, 否则动画在他看过来之前就演完了。
-  const overlay = el(`
-    <div class="gem-overlay">
-      <div class="gem-overlay__card">
-        <video class="gem-video" src="${PET_ASSET}/gems/gem_earned.mp4"
-               muted playsinline preload="auto"></video>
-        <div class="gem-intro">
-          <img class="gem-intro__img" src="${PET_ASSET}/gems/gem.webp" alt="宝石" hidden>
-          <div class="gem-plus">+${delta} 宝石</div>
-        </div>
-        <div class="gem-fallback" aria-hidden="true">💎</div>
-        <div class="gem-actions"><button class="primary" data-gem-done="1">收下</button></div>
-      </div>
-    </div>`);
-  document.body.appendChild(overlay);
-  const intro = overlay.querySelector('.gem-intro');
-  const actions = overlay.querySelector('.gem-actions');
-  const video = overlay.querySelector('video');
-  const img = overlay.querySelector('.gem-intro__img');
-  const fallback = overlay.querySelector('.gem-fallback');
-  const btn = overlay.querySelector('[data-gem-done]');
-  let done = false;
-  let broken = false;
-  let timer = null;
-
-  const close = () => {
-    if (done) return;
-    done = true;
-    if (timer) clearTimeout(timer);
-    overlay.remove();
-  };
-  // 视频播完就收起弹层: 「收下」在按钮那一步已经确认过了。
-  // 视频不可用 (离线/格式不支持) 时退回宝石弹跳, 再自动关闭。
-  const showFallback = () => {
-    if (done) return;
-    intro.style.display = 'none';
-    video.style.display = 'none';
-    fallback.classList.add('is-on');
-    timer = setTimeout(close, 1200);
-  };
-  // 有些浏览器 preload 完会停在黑屏, 显式定位到第 0 帧。
-  video.addEventListener('loadeddata', () => {
-    try { video.currentTime = 0; } catch (e) { /* 忽略 */ }
+  // 先停在动画首帧 (宝箱里的宝石), 等孩子点下「收下」再从头播放,
+  // 否则动画在他看过来之前就演完了。
+  return _playClipModal({
+    src: `${PET_ASSET}/gems/gem_earned.mp4`,
+    introHtml: `
+      <img class="clip-intro__img" src="${PET_ASSET}/gems/gem.webp" alt="宝石" hidden>
+      <div class="gem-plus">+${delta} 宝石</div>`,
+    fallbackHtml: '💎',
+    ctaText: '收下',
   });
-  // 首帧加载失败时用静态宝石图顶上, 仍然等孩子点「收下」。
-  video.addEventListener('error', () => {
-    if (done) return;
-    broken = true;
-    video.style.display = 'none';
-    img.hidden = false;
-  });
-  video.addEventListener('ended', close);
+}
 
-  btn.addEventListener('click', () => {
-    btn.disabled = true;
-    intro.style.display = 'none';
-    actions.style.display = 'none';
-    if (broken) { showFallback(); return; }
-    // 在用户手势里播放, 不会被自动播放策略拦截。
-    const playPromise = video.play();
-    if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch(showFallback);
-    }
-    // 首帧迟迟不来 (弱网) 也要有兜底, 不让孩子卡在黑屏上。
-    timer = setTimeout(showFallback, 6000);
+// 喂养成功的进食动画: 每次喂养都播; 长出新尾巴时, 文案直接换成进阶庆祝,
+// 不再额外叠一个空占位弹层。
+function _playFeedClip(p, prevTails) {
+  const grew = p.tails > prevTails;
+  const caption = grew
+    ? `<p class="clip-eyebrow">${p.maxed ? '终极化形' : '灵狐进阶'}</p>
+       <h3>${p.maxed ? '九尾圆满' : `新生第 ${p.tails} 尾`}</h3>
+       <p class="muted">${p.maxed ? '灵狐已臻九尾，圆满化形' : '灵狐又添一分灵韵'}</p>`
+    : `<p class="clip-eyebrow">灵狐进食</p>
+       <h3>能量石已化作灵韵</h3>
+       <p class="muted">再以能量石滋养，灵狐会慢慢长出新的尾巴</p>`;
+  return _playClipModal({
+    src: `${PET_ASSET}/pets/fox/feed_gem.mp4`,
+    captionHtml: caption,
+    fallbackHtml: `<img src="${PET_ASSET}/items/energy_stone.webp" alt="能量石">`,
+    autoPlay: true,
   });
 }
 
