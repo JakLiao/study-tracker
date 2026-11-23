@@ -41,8 +41,6 @@ def main() -> None:
 
     _draw("gems/gem.webp", 256, 256, "GEM", args.force)
     _draw("shop/merchant.webp", 512, 768, "MERCHANT", args.force)
-    _draw("shop/chest_full.webp", 512, 512, "CHEST FULL", args.force)
-    _draw("shop/chest_empty.webp", 512, 512, "CHEST EMPTY", args.force)
     _draw("items/energy_stone.webp", 256, 256, "ENERGY", args.force)
     _draw("items/divine_egg.webp", 256, 256, "DIVINE EGG", args.force)
     _draw("items/genesis_thunder.webp", 256, 256, "THUNDER", args.force)
