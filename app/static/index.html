@@ -278,48 +278,71 @@
          页面内的动作文案(点「解析」按钮后提示"AI 解析中")保持不变。 -->
     <section id="view-entry" class="view" role="tabpanel">
       <h2>录入作业</h2>
-      <p class="muted">粘贴老师通知原文 → AI 解析 → 逐条确认 → 入库</p>
-      <div class="row entry-batch">
-        <label>归属日期
-          <input id="entry-date" type="date" class="js-datepicker" />
-        </label>
-        <span class="muted">AI 识别出日期的行会自动填写, 识别不出的需你确认</span>
-      </div>
+      <p class="muted entry-lead">把老师发到群里的通知整段粘进来，AI 拆成一条条作业，你确认后入库。</p>
 
-      <!-- 快速添加 (M1 统一任务池): 常做的培训/习惯任务不该每次都走 AI 解析.
-           模板点一下就把整套默认任务加进当天清单, 重复点击会被后端去重。 -->
-      <div class="card quick-add">
-        <div class="card-title">快速添加<span class="count">常做任务</span></div>
+      <!-- 主入口 (2026-11-23): 家长日常靠 AI 解析老师通知, 大文本框才是主路径,
+           放在最上面并收进一张卡里; 快速添加是"没有通知时"的补充, 已移到下方。 -->
+      <div class="card entry-ai">
+        <div class="card-title">粘贴通知，AI 解析<span class="count">主要方式</span></div>
+        <div class="row entry-batch">
+          <label>归属日期
+            <input id="entry-date" type="date" class="js-datepicker" />
+          </label>
+          <span class="muted">AI 识别出日期的行会自动填写, 识别不出的需你确认</span>
+        </div>
+        <textarea id="raw-text" rows="10" placeholder="把老师发的通知原文整段粘进来"></textarea>
+        <div class="row entry-tools">
+          <button id="btn-fill-sample" class="ghost" type="button">填入示例</button>
+          <button id="btn-clear-raw" class="ghost" type="button">清空</button>
+          <div class="char-count" id="char-count"><span id="char-count-num">0</span> / 10000</div>
+        </div>
+        <div class="row entry-actions">
+          <button id="btn-parse" class="primary">解析</button>
+          <!-- 手动添加按钮: 设计文档 §9 坑 4 — 始终可见, AI 不可用时加暗红描边 -->
+          <button id="btn-add-manual" class="secondary" title="手动添加一条作业">手动添加</button>
+          <span id="parse-status" class="muted"></span>
+        </div>
+        <p class="entry-note muted">只登记「课后任务 / 作业」；「课堂内容 / 学习内容」是课上已经学过的，不会算成当天作业。</p>
+      </div>
+      <div id="parse-result"></div>
+
+      <!-- 次要入口: 快速添加 (M1 统一任务池)。常做的培训/习惯任务不该每次都走
+           AI 解析; 模板点一下就把整套默认任务加进当天清单, 重复点击会被后端去重。
+           字段改成带标签的纵向排布, 不再挤成一行"表格"。 -->
+      <div class="card quick-add entry-quick-add">
+        <div class="card-title">快速添加<span class="count">没有通知时 · 可选</span></div>
+        <p class="muted quick-add__hint">钢琴、篮球这类每天都有的任务，不用等老师通知，直接加进今天。</p>
         <div class="quick-kinds" id="qa-kinds" role="group" aria-label="任务来源">
           <button type="button" class="qa-kind active" data-kind="subject">学科作业</button>
           <button type="button" class="qa-kind" data-kind="training">培训</button>
           <button type="button" class="qa-kind" data-kind="habit">习惯</button>
         </div>
-        <!-- 科目下拉由 initQuickAdd() 挂上 (.sel 自绘控件): 原生 select
-             展开后的候选面板由操作系统绘制, CSS 一处也改不动。 -->
-        <div class="quick-row" id="qa-subject-row"></div>
-        <div class="quick-row" id="qa-project-row" hidden></div>
-        <div class="quick-row">
-          <input id="qa-name" placeholder="任务名, 如 曲目练习" aria-label="任务名" />
-          <input id="qa-est" type="number" min="1" max="180" value="15" inputmode="numeric" aria-label="预计用时" />
-          <button id="qa-add" class="primary" type="button">添加</button>
+        <div class="quick-form">
+          <!-- 科目/项目下拉由 initQuickAdd() 挂上 (.sel 自绘控件): 原生 select
+               展开后的候选面板由操作系统绘制, CSS 一处也改不动。 -->
+          <div class="quick-field" id="qa-subject-field">
+            <span class="quick-label">科目</span>
+            <div id="qa-subject-row"></div>
+          </div>
+          <div class="quick-field" id="qa-project-field" hidden>
+            <span class="quick-label">项目</span>
+            <div id="qa-project-row"></div>
+          </div>
+          <div class="quick-field quick-field--name">
+            <label class="quick-label" for="qa-name">任务名</label>
+            <input id="qa-name" placeholder="如: 曲目练习" aria-label="任务名" />
+          </div>
+          <div class="quick-field quick-field--est">
+            <label class="quick-label" for="qa-est">预计用时</label>
+            <span class="quick-est">
+              <input id="qa-est" type="number" min="1" max="180" value="15" inputmode="numeric" aria-label="预计用时" />
+              <span class="quick-est__unit">分钟</span>
+            </span>
+          </div>
+          <button id="qa-add" class="primary quick-add__btn" type="button">添加</button>
         </div>
         <div id="qa-templates" class="quick-templates"></div>
       </div>
-
-      <textarea id="raw-text" rows="10" placeholder="把老师发的通知原文整段粘进来"></textarea>
-      <div class="row entry-tools">
-        <button id="btn-fill-sample" class="ghost" type="button">填入示例</button>
-        <button id="btn-clear-raw" class="ghost" type="button">清空</button>
-        <div class="char-count" id="char-count"><span id="char-count-num">0</span> / 10000</div>
-      </div>
-      <div class="row entry-actions">
-        <button id="btn-parse" class="primary">解析</button>
-        <!-- 手动添加按钮: 设计文档 §9 坑 4 — 始终可见, AI 不可用时加暗红描边 -->
-        <button id="btn-add-manual" class="secondary" title="手动添加一条作业">手动添加</button>
-        <span id="parse-status" class="muted"></span>
-      </div>
-      <div id="parse-result"></div>
     </section>
 
     <!-- ====== 日历 (月历 + 当日详情) ======

@@ -135,6 +135,26 @@ def test_raw_text_scales_with_viewport(styles):
     assert "clamp(" in b.group(1) and "vh" in b.group(1), "录入框高度应随视口伸缩"
 
 
+# ====== 2b. 主次入口顺序 (2026-11-23) ======
+# 家长日常靠 AI 解析, 大文本框才是主路径; 快速添加只是"没有通知时"的补充。
+
+def test_ai_textarea_comes_before_quick_add(index_html):
+    """大文本框与解析结果必须在快速添加上面, 别让次要入口挡住主路径."""
+    raw_pos = index_html.index('id="raw-text"')
+    result_pos = index_html.index('id="parse-result"')
+    quick_pos = index_html.index('class="card quick-add')
+    assert raw_pos < quick_pos, "AI 粘贴框应排在快速添加之前"
+    assert result_pos < quick_pos, "解析结果应紧跟主入口, 排在快速添加之前"
+
+
+def test_quick_add_fields_are_labelled(index_html):
+    """快速添加不再挤成一行表格: 每个字段有独立标签与容器."""
+    assert 'id="qa-subject-field"' in index_html
+    assert 'id="qa-project-field"' in index_html
+    assert 'class="quick-label" for="qa-name"' in index_html
+    assert 'class="quick-label" for="qa-est"' in index_html
+
+
 # ====== 2. 固定列宽 ======
 
 def test_table_layout_fixed(styles):
@@ -711,8 +731,9 @@ def test_live_tab_is_登记(live):
     2026-11-21 孩子端新增「灵宠」Tab: 它排在自己的位置 (复盘之后),
     data-role-tab="kid" 且默认隐藏, 家长端三栏不受影响。
     2026-11-21 家长端新增宝石 Tab（灵宠之后、默认隐藏）。
+    家长端还新增「图鉴」Tab（宝石之后、默认隐藏）。
     """
-    assert live["tabs"] == ["今日", "日历", "复盘", "灵宠", "宝石", "登记", "周计划", "设置"]
+    assert live["tabs"] == ["今日", "日历", "复盘", "灵宠", "宝石", "图鉴", "登记", "周计划", "设置"]
 
 
 @needs_jsdom

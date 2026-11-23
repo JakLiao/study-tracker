@@ -2264,8 +2264,8 @@ function setQuickKind(kind) {
   document.querySelectorAll('#qa-kinds .qa-kind').forEach(b =>
     b.classList.toggle('active', b.dataset.kind === _qaKind));
   const isSubject = _qaKind === 'subject';
-  document.getElementById('qa-subject-row').hidden = !isSubject;
-  document.getElementById('qa-project-row').hidden = isSubject;
+  document.getElementById('qa-subject-field').hidden = !isSubject;
+  document.getElementById('qa-project-field').hidden = isSubject;
 }
 
 async function quickAddTask(payload) {

@@ -2390,6 +2390,79 @@ button.primary.modal-danger:hover:not(:disabled) {
 }
 .qa-tpl:hover { border-color: var(--accent); color: var(--warn-ink); }
 
+/* ===== 18c-1. 录入页主次入口 (2026-11-23) =====
+   家长日常靠 AI 解析老师通知, 大文本框才是主路径, 所以把它收进 .entry-ai
+   放在页面最上方; 快速添加是"没有通知时"的补充, 下移并压到 --surface-2,
+   不再和主入口抢注意力。
+   快速添加的字段也从"挤在一行"改成"带标签的纵向字段" —— 原来一行里
+   科目/任务名/时长/添加按钮等比排列, 家长得先猜每个框是干什么的。 */
+.entry-lead { margin: 0 0 var(--space-3); }
+
+.entry-ai { padding: var(--space-3); }
+.entry-ai .card-title { margin-bottom: var(--space-2); }
+.entry-ai .entry-batch { margin-top: 0; }
+.entry-ai #raw-text { margin-top: var(--space-2); }
+.entry-ai .entry-tools { margin: var(--space-2) 0 0; }
+.entry-ai .entry-actions { margin: var(--space-2) 0 0; }
+
+/* 「课堂内容不算作业」的说明: 用虚线分隔, 读起来像卡片的脚注而不是正文 */
+.entry-note {
+  margin: var(--space-2) 0 0;
+  padding-top: var(--space-2);
+  border-top: 1px dashed var(--border);
+  font-size: var(--fs-caption);
+  line-height: 1.5;
+}
+
+.entry-quick-add {
+  background: var(--surface-2);
+  margin-top: var(--space-3);
+}
+.entry-quick-add .card-title { margin-bottom: var(--space-1); }
+.entry-quick-add .quick-templates { margin-top: var(--space-2); }
+.quick-add__hint {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-caption);
+  line-height: 1.5;
+}
+
+.quick-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-2);
+}
+.quick-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1 1 160px;
+  min-width: 0;
+}
+/* 作者样式里的 display:flex 会盖掉浏览器对 [hidden] 的 display:none ——
+   切换来源时, 没有的那一侧字段必须真的消失 (同 .quick-row[hidden] 的坑)。 */
+.quick-field[hidden] { display: none; }
+.quick-field--name { flex: 2 1 240px; }
+.quick-field--est { flex: 0 1 120px; }
+.quick-label {
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--text-2);
+}
+.quick-est {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.quick-est input { width: 100%; min-width: 0; }
+.quick-est__unit {
+  font-size: var(--fs-caption);
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.quick-add__btn { flex: 0 0 auto; }
+
 /* 设置页的项目管理卡 */
 .project-manage .proj-list {
   display: flex;
