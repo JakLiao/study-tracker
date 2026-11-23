@@ -806,9 +806,6 @@ function renderParentBoard(b, root) {    const titleEl = document.getElementById
       `));
       const go = root.querySelector('[data-action="goto-entry"]');
       if (go) go.addEventListener('click', () => switchTab('entry'));
-      // 没作业的日子也能记心情: 孩子今天状态如何, 与做没做作业无关。
-      // 只限今天 —— 翻历史日期时不该出现"今晚小结"。
-      if (b.is_today) renderDailyWrap(root, b.date);
       return;
     }
     // 进度条 (2026-09-28 口径: 跳过算已收尾, 分母排除选做)
@@ -971,8 +968,6 @@ function renderParentBoard(b, root) {    const titleEl = document.getElementById
     if (b.optional_items && b.optional_items.length) {
       root.appendChild(optionalGroupCard(b.optional_items, null));
     }
-    // 晚间小结 (M3 日结): 只放在"今天", 是每晚的固定收尾动作。
-    if (b.is_today) renderDailyWrap(root, b.date);
 }
 
 // ====== 计时器 (2026-11-01, 规范 §7.2) ======

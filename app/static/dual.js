@@ -487,6 +487,8 @@ async function renderKidBoard(b, root) {
     root.appendChild(el(`<div class="kid-empty">
       <p class="kid-empty__text">${isToday ? '今天没有作业，好好休息一下' : '这天没有作业'}</p>
     </div>`));
+    // 没作业的日子也能记心情: 今日小结是孩子自己的收尾动作, 与做没做作业无关。
+    if (isToday) renderDailyWrap(root, b.date);
     return;
   }
 
@@ -506,6 +508,9 @@ async function renderKidBoard(b, root) {
     optional.forEach(item => list.appendChild(renderKidCard(item, refresh, isToday)));
     root.appendChild(list);
   }
+
+  // 晚间小结 (M3 日结): 由孩子自己填, 只放在"今天"。
+  if (isToday) renderDailyWrap(root, b.date);
 
   // 当天必做全部完成 -> 庆祝层。
   //

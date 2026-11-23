@@ -255,6 +255,11 @@ def app_js() -> str:
 
 
 @pytest.fixture(scope="module")
+def kid_js() -> str:
+    return (ROOT / "app/static/dual.js").read_text(encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
 def styles() -> str:
     return (ROOT / "app/static/styles.css").read_text(encoding="utf-8")
 
@@ -272,8 +277,10 @@ def test_frontend_calls_daily_wrap_api(app_js):
     assert "api('POST', '/daily-wrap'" in app_js
 
 
-def test_frontend_only_on_today(app_js):
-    assert "if (b.is_today) renderDailyWrap(root, b.date);" in app_js
+def test_frontend_only_on_today(app_js, kid_js):
+    """今日小结由孩子端填写: 只在孩子看板的"今天"渲染, 家长端不再出现。"""
+    assert "if (isToday) renderDailyWrap(root, b.date);" in kid_js
+    assert "if (b.is_today) renderDailyWrap(root, b.date);" not in app_js
 
 
 def test_frontend_lite_mode_skips_focus(wrap_snippet):
