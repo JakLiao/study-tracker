@@ -131,6 +131,9 @@ class AssignmentDTO(BaseModel):
     # 已过截止时间且仍未收尾 (M2 执行台). 计算字段, 不落库: 判定依赖
     # "现在", 存进 DTO 才能让看板与列表用同一口径显示逾期标记。
     is_overdue: bool = False
+    # 选做跨过周末/长假后, 直到家里录入下一个上学日才过期 (2026-12-04).
+    # 计算字段, 不落库: 由 assignment_service 按校历 + 录入记录判定。
+    is_expired: bool = False
 
 
 # ====== 看板 ======
@@ -747,7 +750,10 @@ def row_to_assignment_dto(row) -> AssignmentDTO:
         batch_id=row["batch_id"],
         created_at=_as_datetime(row["created_at"]),
         updated_at=_as_datetime(row["updated_at"]),
-        is_overdue=_is_overdue(row["deadline_time"], row["status"]),
+        # 选做不参与"逾期": 它本来就不是必须交的, 用红字标逾期等于
+        # 把"有空再做"重新说成欠账。选做跨天没做另有 is_expired。
+        is_overdue=_is_overdue(row["deadline_time"], row["status"])
+        and not bool(row["is_optional"]),
         a_plus=bool(row.get("a_plus", False)),
     )
 

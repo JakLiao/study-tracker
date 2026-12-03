@@ -325,6 +325,7 @@ def list_by_date(
     d: date,
     task_kind: str | None = None,
     project_id: int | None = None,
+    today: date | None = None,
 ) -> list[AssignmentDTO]:
     """某天的作业. 可选按任务类型 / 项目过滤 (任务池筛选用)."""
     family_id = default_family_id()
@@ -340,7 +341,107 @@ def list_by_date(
     sql += " ORDER BY a.task_kind, a.subject NULLS LAST, a.project_id NULLS LAST, a.id"
     with get_conn() as conn:
         rows = conn.execute(sql, tuple(params)).fetchall()
-    return [row_to_assignment_dto(r) for r in rows]
+    items = [row_to_assignment_dto(r) for r in rows]
+    _mark_optional_expiry(items, d, today)
+    return items
+
+
+# ====== 选做过期 ======
+
+def _school_calendar_tables() -> tuple[dict[str, str], dict[str, str]]:
+    """合并各年校历, 返回 (放假日, 调休上班日)."""
+    holidays: dict[str, str] = {}
+    for table in config.SCHOOL_HOLIDAYS_BY_YEAR.values():
+        holidays.update(table)
+    makeup: dict[str, str] = {}
+    for table in config.SCHOOL_MAKEUP_CLASS_DAYS_BY_YEAR.values():
+        makeup.update(table)
+    return holidays, makeup
+
+
+def _next_school_day(d: date) -> date:
+    """d 之后第一个上学的日子.
+
+    选做的过期边界不是日历上的"第二天", 而是下一个上学日:
+      - 周五布置的选做跨过周末, 到周一才结算;
+      - 国庆前最后一天的选做跨过整个假期, 到节后第一个上学日才结算。
+    判定顺序与复盘页一致: 假期 > 调休 > 周末。校历没维护到的年份
+    按"周一~周五上学"兜底, 不会因为缺数据把任务永久挂起。
+    """
+    holidays, makeup = _school_calendar_tables()
+    cur = d + timedelta(days=1)
+    for _ in range(40):
+        ds = cur.isoformat()
+        # 顺序与复盘页 classify_day 一致: 假期 > 调休 > 周末, 避免同一
+        # 天在复盘页是假期、在过期判定里又被当成上学日。
+        if ds in holidays:
+            pass
+        elif ds in makeup or cur.weekday() < 5:
+            return cur
+        cur += timedelta(days=1)
+    # 连续 40 天无上学日只可能是校历录错; 退回"第二天", 保持旧行为。
+    return d + timedelta(days=1)
+
+
+def _first_recorded_day_on_or_after(d: date) -> date | None:
+    """d 当天或之后第一个"已经录入过作业"的日期, 没有则 None."""
+    family_id = default_family_id()
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT MIN(due_date) AS d FROM assignments "
+            "WHERE family_id = %s AND due_date >= %s",
+            (family_id, d),
+        ).fetchone()
+    raw = row["d"] if row else None
+    return _as_date(raw) if raw else None
+
+
+def _mark_optional_expiry(
+    rows: list[AssignmentDTO],
+    d: date,
+    today: date | None = None,
+) -> None:
+    """按"下一个上学日"结算选做过期 (2026-12-04).
+
+    规则:
+      - 只有选做 + todo/doing 会过期; 必做跨天没做是漏做, 由截止提醒
+        覆盖, 不在这里悄悄销账。
+      - 普通工作日 (下一个上学日就是明天): 次日即过期, 与"阅读当天
+        过期"的旧口径一致, 不等家长录入。
+      - 周末/长假 (到下一个上学日间隔 >=2 天): 假期里不算过期; 等家里
+        真正录入下一个上学日 (或更晚) 的作业时才结算。这样周五的阅读
+        可以周末做, 国庆前布置的选做可以整个假期做, 不会在假期第一天
+        就变成欠账; 假期里一直没用 App 也不会凭空消失。
+      - 当天及未来日期不判过期。
+    """
+    today = today or datetime.now().astimezone().date()
+    candidates = [
+        r for r in rows
+        if r.is_optional and r.status in ("todo", "doing") and r.due_date < today
+    ]
+    if not candidates:
+        for r in rows:
+            r.is_expired = False
+        return
+
+    boundary = _next_school_day(d)
+    gap = (boundary - d).days
+    if gap <= 1:
+        # 普通次日: 不查库, 保持"第二天就过期"的轻量口径。
+        expired = True
+    else:
+        # 跨过周末/长假: 下一个上学日到了还不够, 必须真的录入过那天
+        # 或之后的一天, 才把更早的选做结掉。
+        first_new_day = _first_recorded_day_on_or_after(boundary)
+        expired = first_new_day is not None and today >= first_new_day
+
+    for r in rows:
+        r.is_expired = bool(
+            expired
+            and r.is_optional
+            and r.status in ("todo", "doing")
+            and r.due_date < today
+        )
 
 
 def _month_specials(year: int, month: int, days_in_month: int) -> dict[str, dict[str, str]]:
@@ -485,6 +586,8 @@ def list_overdue_items(today: date, limit: int = 20) -> list[AssignmentDTO]:
       - 前几天的作业逾期了 -> 本提醒区, 否则家长翻不到那天就永远忘了
     口径:
       - 只取 todo/doing: done 已完成, skipped 是家长主动"今天不做"。
+      - 只取必做: 选做跨天没做按 is_expired 处理, 不再当作逾期欠账
+        滚进今日提醒 —— "有空再做"不该变成永远还不完的债。
       - 只看最近 30 天, 再按截止时间倒序取 20 条。不设窗口的话, 历史
         里所有没点完成的旧任务都会挤进来, 提醒区会变成一条无底洞。
     """
@@ -496,6 +599,7 @@ def list_overdue_items(today: date, limit: int = 20) -> list[AssignmentDTO]:
             _ASSIGNMENT_WITH_PROJECT
             + """
             WHERE a.family_id = %s
+              AND NOT a.is_optional
               AND a.deadline_time IS NOT NULL
               AND a.deadline_time < %s
               AND a.deadline_time::date < %s
@@ -902,7 +1006,10 @@ def _date_label(d: date, today: date) -> str:
 def build_board_for(d: date, today: date | None = None) -> dict:
     """指定日期的看板. 与 build_today_board 同结构, 供历史日期 Tab 复用."""
     is_late_night = datetime.now().hour < 5
-    rows = list_by_date(d)
+    # today 允许调用方注入 (测试模拟历史日期), 因此过期判定必须用同一个
+    # today 计算, 不能沿用系统当天。
+    today = today or datetime.now().astimezone().date()
+    rows = list_by_date(d, today=today)
     by_subject: dict[str, list[AssignmentDTO]] = {s: [] for s in config.SUBJECTS}
     # 培训/习惯没有科目, 单独分组; 键固定为 training/habit, 前端无需判空。
     by_kind: dict[str, list[AssignmentDTO]] = {"training": [], "habit": []}
@@ -961,7 +1068,6 @@ def build_board_for(d: date, today: date | None = None) -> dict:
         pct = min(100, round(settled * 100 / required))
     else:
         pct = 100 if rows else 0
-    today = today or datetime.now().astimezone().date()
     # 截止时间提醒只对"今天/未来"有意义, 看历史日期时不显示
     upcoming = list_upcoming_deadlines(today, days=7) if d >= today else []
     # 往期逾期 (只覆盖"今天之前"的日期): 今天到点未做的条目已经在

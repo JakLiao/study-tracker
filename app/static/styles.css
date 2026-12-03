@@ -801,6 +801,28 @@ tr:last-child td { border-bottom: none; }
   margin-left: var(--space-1);
 }
 
+/* 已过期的选做 (2026-12-04): 跨过周末/长假, 录入下一个上学日后才结算。
+   用中性灰而不是红 —— 过期不是错误, 只是"这一页翻过去了"; 红字会把
+   选做重新说成必须补交的债, 与"有空再做"的定位相反。只压文字颜色,
+   不压整行 opacity: 操作按钮 (补做/补记完成) 不能被看成禁用态。 */
+.assignment-row.is-expired .task-name,
+.assignment-row.is-expired .est-min {
+  color: var(--text-3);
+}
+.expired-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  color: var(--text-3);
+  background: var(--surface-2);
+  font-size: var(--fs-caption-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+}
+
 /* 底色改浅灰后, 这条文字补偿已无必要 —— 它当初是为了在深琥珀底
    (1.45:1) 上保住 --text-2 的对比度。浅灰底接近白卡, --text-2 直接可用。
    而且保留它反而有害: 选做行的次要文字会比必做行更黑, 与"选做不显眼"
@@ -4627,6 +4649,24 @@ footer { padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px))
 .kid-card__done.is-skipped {
   background: var(--st-opt-t);
   color: var(--st-opt-c);
+}
+/* 过期: 与家长端同一口径, 用中性灰状态而不是大号「完成」按钮。
+   不是惩罚, 只是告诉孩子"这一天已经翻篇了"。 */
+.kid-card__done.is-expired {
+  background: var(--surface-2);
+  color: var(--text-3);
+  border: 1px solid var(--border);
+}
+.kid-card__expired {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-3);
+  font-size: var(--fs-cap);
+  font-weight: 700;
+  white-space: nowrap;
 }
 /* 已完成: 色条变绿 + 整卡降饱和 (规范 §4.2 末行)。 */
 .kid-card.is-done { filter: saturate(.55); }

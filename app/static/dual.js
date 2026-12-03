@@ -302,20 +302,30 @@ function renderKidCard(item, refresh, isToday = true) {
   bindKidMenus();
   const done = item.status === 'done';
   const skipped = item.status === 'skipped';
+  // 选做已过期: 历史页不能继续摆一个大号「完成」按钮, 否则孩子会
+  // 以为之前没做的阅读还欠着。
+  const expired = !!item.is_expired;
   const day = kidDayWord(isToday);
   const skipText = `${day}不做`;
-  const card = el(`<div class="kid-card ${done ? 'is-done' : ''} ${skipped ? 'is-skipped' : ''}" data-id="${item.id}">
+  const card = el(`<div class="kid-card ${done ? 'is-done' : ''} ${skipped ? 'is-skipped' : ''} ${expired ? 'is-expired' : ''}" data-id="${item.id}">
     <span class="kid-card__bar subject-tag ${kidSubjectClass(item)}" aria-hidden="true"></span>
     <div class="kid-card__main">
       <div class="kid-card__name">${escapeAttr(item.task_name)}</div>
       <div class="kid-card__top">
         <span class="subject-tag kid-card__tag ${kidSubjectClass(item)}">${escapeAttr(kidSubjectText(item))}</span>
+        ${expired ? '<span class="kid-card__expired">已过期</span>' : ''}
         <span class="kid-card__est">${item.est_minutes != null ? `约 ${item.est_minutes} 分钟` : ''}</span>
       </div>
     </div>
     <div class="kid-card__acts"></div>
   </div>`);
   const acts = card.querySelector('.kid-card__acts');
+
+  const markDone = async (originEl) => {
+    await api('PATCH', `/assignments/${item.id}/status`, { status: 'done' });
+    flyStarToJar(originEl || card);
+    await refresh();
+  };
 
   if (done) {
     // 已完成的作业不再计时; 若计时还开着, 顺手停掉, 免得留下一个
@@ -324,14 +334,16 @@ function renderKidCard(item, refresh, isToday = true) {
     acts.appendChild(el('<span class="kid-card__done">完成啦 ✓</span>'));
   } else if (skipped) {
     acts.appendChild(el(`<span class="kid-card__done is-skipped">${skipText}</span>`));
+  } else if (expired) {
+    // 过期不是"还欠着": 默认只显示状态, 补记/补做收进 ⋯ 菜单,
+    // 让历史页一眼看出这一天已经翻过去了。
+    acts.appendChild(el('<span class="kid-card__done is-expired">已过期</span>'));
   } else {
     const btn = el('<button type="button" class="kid-btn-done">完 成</button>');
     btn.addEventListener('click', async () => {
       btn.disabled = true;
       try {
-        await api('PATCH', `/assignments/${item.id}/status`, { status: 'done' });
-        flyStarToJar(btn);
-        await refresh();
+        await markDone(btn);
       } catch (e) {
         btn.disabled = false;
         toast('没能完成: ' + e.message);
@@ -342,8 +354,9 @@ function renderKidCard(item, refresh, isToday = true) {
 
   // 计时器 (规范 §7.2): 点开始, 再点停止, 停止后把分钟数写进 actual_minutes。
   // 图标形态 (i-clock): 卡片是单行的, 文字按钮会挤掉任务名的宽度。
-  // 已完成的作业没有可计的时间, 不放计时按钮。
-  if (!done) {
+  // 已完成的作业没有可计的时间; 过期作业也不该在历史页上开始计时 ——
+  // 那会把"昨天"的时间记成"现在"。
+  if (!done && !expired) {
     acts.appendChild(renderTimerButton(item, { cls: 'kid-timer', icon: 'i-clock', onDone: refresh }));
   }
 
@@ -409,13 +422,34 @@ function renderKidCard(item, refresh, isToday = true) {
     menu.appendChild(b);
   };
   if (!done && !skipped) {
-    addItem(skipText, async () => {
-      try {
-        await api('PATCH', `/assignments/${item.id}/status`, { status: 'skipped' });
-        toast(`好, ${day}先不做`);
-        await refresh();
-      } catch (e) { toast('操作失败: ' + e.message); }
-    });
+    if (expired) {
+      // 过期只是"不再算欠账", 不是抹掉事实: 真做了仍可补记,
+      // 想接着做则手动挪到今天, 两条都收进 ⋯ 菜单。
+      addItem('补记完成', async () => {
+        try {
+          await markDone(card);
+        } catch (e) { toast('没能补记: ' + e.message); }
+      });
+      addItem('补做到今天', async () => {
+        try {
+          // 旧截止时间随原归属日作废, 避免"截止早于归属日"的校验失败。
+          await api('PATCH', `/assignments/${item.id}`, {
+            due_date: todayStr(),
+            deadline_time: null,
+          });
+          toast('已挪到今天, 去今天的有空再做里做吧');
+          await refresh();
+        } catch (e) { toast('补做失败: ' + e.message); }
+      });
+    } else {
+      addItem(skipText, async () => {
+        try {
+          await api('PATCH', `/assignments/${item.id}/status`, { status: 'skipped' });
+          toast(`好, ${day}先不做`);
+          await refresh();
+        } catch (e) { toast('操作失败: ' + e.message); }
+      });
+    }
   }
   if (done) {
     addItem('再做到一次', async () => {

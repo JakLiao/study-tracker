@@ -1145,12 +1145,16 @@ function renderParentRow(item, onChange, focusActualFor) {
   const minsEl = body.querySelector('.est-min');
   if (minsEl) minsEl.classList.add('p-row__mins');
   // 计时器: 每张任务卡都有, 停止后把分钟数写进 actual_minutes。
-  const timer = renderTimerButton(item, {
-    cls: 'p-timer-btn',
-    onDone: onChange || (() => loadBoard()),
-  });
-  const acts = body.querySelector('.row-actions');
-  if (acts) acts.appendChild(timer);
+  // 过期任务不显示 —— 在历史页给昨天的事计时, 记下的其实是"现在",
+  // 时间会落到错误的一天。
+  if (!item.is_expired) {
+    const timer = renderTimerButton(item, {
+      cls: 'p-timer-btn',
+      onDone: onChange || (() => loadBoard()),
+    });
+    const acts = body.querySelector('.row-actions');
+    if (acts) acts.appendChild(timer);
+  }
   row.appendChild(body);
   return row;
 }
@@ -1498,7 +1502,7 @@ function renderAssignment(item, withStatus, onChange, focusActualFor) {
   // 选做行加暖色底 + 左侧竖线, 与必做行区分 (2026-09-28)
   const optClass = item.is_optional ? 'is-optional' : '';
   const row = el(`
-    <div class="assignment-row ${item.status} ${confClass} ${optClass} ${isPendingActual ? 'pending-actual' : ''}" data-id="${item.id}">
+    <div class="assignment-row ${item.status} ${confClass} ${optClass} ${isPendingActual ? 'pending-actual' : ''} ${item.is_expired ? 'is-expired' : ''}" data-id="${item.id}">
       <div class="row-main">
         ${taskTagHtml(item)}
         <div style="flex:1;">
@@ -1510,6 +1514,7 @@ function renderAssignment(item, withStatus, onChange, focusActualFor) {
       </div>
       <div class="row-foot">
         <div class="row-meta">
+          ${item.is_expired ? '<span class="expired-tag">已过期</span>' : ''}
           ${item.is_overdue ? '<span class="overdue-tag">已逾期</span>' : ''}
           ${item.deadline_time ? `<span>⏰ ${fmtDateTime(item.deadline_time)}</span>` : ''}
           ${item.task_type ? `<span>类型: ${item.task_type}</span>` : ''}
@@ -1560,6 +1565,27 @@ function renderAssignment(item, withStatus, onChange, focusActualFor) {
   // 奖励隐喻, 比抽象的绿色按钮更能传达"做对了"。但纯图标会丢掉可点击
   // 的文字线索, 故图标在前、文字在后: 小孩认花形, 家长扫文字。
   if (item.status === 'todo' || item.status === 'doing') {
+    // 已过期的选做: 先给"补做"入口 (重新安排到今天), 再给"补记完成"。
+    // 过期的语义只是"不再算昨天的欠账", 不是抹掉事实 —— 家长第二天
+    // 发现昨天其实做了, 仍要能补记, 所以完成按钮保留, 只改文案。
+    if (item.is_expired) {
+      const b = el('<button class="status-btn makeup" aria-label="补做, 挪到今天">补做</button>');
+      b.addEventListener('click', async () => {
+        b.disabled = true;
+        try {
+          // 旧截止时间随原归属日一起作废: 只改 due_date 会触发
+          // "deadline_time 早于 due_date" 的校验 (过期任务多半已过点),
+          // 而且补做后留一个昨天的截止提醒只会误导。
+          await api('PATCH', `/assignments/${item.id}`, {
+            due_date: todayStr(),
+            deadline_time: null,
+          });
+          toast('已挪到今天的有空再做');
+          await refresh();
+        } catch (e) { b.disabled = false; toast('补做失败: ' + e.message); }
+      });
+      actions.appendChild(b);
+    }
     if (item.task_kind === 'training') {
       // 训练任务 (M4): 打卡取代「完成」。打卡会一并记录时长/组数/段落,
       // 再留一个纯「完成」按钮会让人以为不打卡也能收尾 —— 那样训练线
@@ -1568,9 +1594,9 @@ function renderAssignment(item, withStatus, onChange, focusActualFor) {
       b.addEventListener('click', () => openTrainingLogModal(item, refresh));
       actions.appendChild(b);
     } else {
-    const b = el(`<button class="status-btn done" aria-label="标记为已完成">` +
+    const b = el(`<button class="status-btn done" aria-label="${item.is_expired ? '补记完成' : '标记为已完成'}">` +
       `<svg class="flower" viewBox="0 0 24 24" aria-hidden="true" focusable="false">` +
-      `<use href="#i-flower"></use></svg><span>完成</span></button>`);
+      `<use href="#i-flower"></use></svg><span>${item.is_expired ? '补记完成' : '完成'}</span></button>`);
     b.addEventListener('click', () => patchStatus('done', b));
     actions.appendChild(b);
     }

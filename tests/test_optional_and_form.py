@@ -350,6 +350,53 @@ def test_deadline_hint_moved_next_to_its_field(app_js):
     assert 'id="m-dl"' in inner, "截止时间输入框不在该字段内"
 
 
+# ====== 6. 选做跨天过期 (2026-12-03) ======
+#
+# "之前选做的作业没有完成"的处置: 选做当天有效, 跨天不再滚存成欠账。
+# 历史页仍要能看见并补记, 所以不能把条目藏掉或锁死 —— 标"已过期"
+# 之外, 还要给"补做"把它重新安排到今天。
+
+def test_expired_optional_shows_tag_and_makeup(app_js):
+    assert re.search(
+        r"item\.is_expired\s*\?\s*'<span class=\"expired-tag\">已过期</span>'", app_js), \
+        "过期选做没有行内标记"
+    assert 'class="status-btn makeup"' in app_js, "过期选做缺少「补做」入口"
+    assert "due_date: todayStr()" in app_js, \
+        "「补做」应把归属日改到今天, 不是改到明天"
+    assert "deadline_time: null" in app_js, \
+        "补做时要清掉旧截止时间, 否则会触发 deadline 早于 due_date 的校验"
+    assert "补记完成" in app_js, \
+        "过期条目的完成按钮应改成「补记完成」, 避免和当天任务混淆"
+    assert "if (!item.is_expired)" in app_js, \
+        "过期任务不应再挂计时器, 否则会把现在的时间记到昨天"
+
+
+def test_expired_optional_style_is_neutral(styles):
+    """过期是中性灰, 不是红色 —— 选做不是欠交的债。"""
+    assert ".assignment-row.is-expired .task-name" in styles
+    block = re.search(r"\.expired-tag \{(.*?)\}", styles, re.S)
+    assert block, "缺少 .expired-tag 样式"
+    assert "var(--text-3)" in block.group(1)
+    assert "status-overdue" not in block.group(1), \
+        "过期选做不能复用逾期红色, 语义不同"
+    assert ".kid-card__expired" in styles
+    assert ".kid-card__done.is-expired" in styles
+
+
+def test_expired_optional_kid_view_marks_expired():
+    """孩子端历史页不能继续摆大号「完成」按钮。
+
+    截图反馈的场景就是孩子端翻到昨天: 没做完的选做仍显示「完成」,
+    看上去像还欠着。过期后改成中性「已过期」, 补记/补做收进 ⋯ 菜单。
+    """
+    dual = (ROOT / "app/static/dual.js").read_text(encoding="utf-8")
+    assert "const expired = !!item.is_expired;" in dual
+    assert "kid-card__expired" in dual, "孩子端缺少过期标记"
+    assert "补记完成" in dual, "过期选做仍要允许补记"
+    assert "补做到今天" in dual, "过期选做要能一键挪到今天"
+    assert "if (!done && !expired)" in dual, "过期卡不应再显示计时按钮"
+
+
 def test_no_stray_hint_paragraph_at_modal_bottom(app_js):
     """弹窗底部不再有游离的 <p class="muted"> 说明。
 
