@@ -955,7 +955,13 @@ function renderParentBoard(b, root) {    const titleEl = document.getElementById
     // 复制入口 + 文字版汇总 (2026-11-09): 挂在「待完成」卡片上。
     // 全部做完时卡片不渲染, 按钮也就跟着消失 —— 不必另写判断。
     renderPendingCopyBox(pendingCard, b.date, pending);
-    section('已收尾', settled, 'sec-settled', false);
+    const settledCard = section('已收尾', settled, 'sec-settled', false);
+    // 刚点完「完成」的那条会落进已收尾, 而这个分区默认折起 —— 不展开的话
+    // 家长刚点完就找不到"填实际用时"的入口, 只能自己猜那条作业去哪了
+    // (2026-12-04)。只在"刚点完成"这一次展开, 翻看历史仍保持折叠。
+    if (settledCard && _focusActualId && settled.some(i => i.id === _focusActualId)) {
+      settledCard.open = true;
+    }
 
     // 选做分组 (2026-09-28 用户反馈: 默认展开; 2026-10-29: 全做完则折叠)
     // 原先默认收起, 理由是"低优先级不该稀释主任务视觉权重"。但收起后
@@ -1685,15 +1691,39 @@ function renderAssignment(item, withStatus, onChange, focusActualFor) {
   // 就地展开; 刚点完成的那条 (focusActualFor) 仍自动展开并聚焦 ——
   // 那正是设计 §9坑 2 的意图, 不该因为"默认收起"而被牺牲。
   if (isPendingActual) {
+    // 面板挂到**行尾**而不是 .row-actions 里 (2026-12-04 用户反馈"这里的布局
+    // 太丑了"): 放在 actions 里时它独占一行, 会把排在它后面的「编辑 / 开始
+    // 计时」挤到下一行并左对齐, 整条看起来像掉了零件。挂到行尾后它是一张
+    // 通栏小卡片, 上面那排操作按钮保持原样。
     const fillRow = el('<div class="actual-fill"></div>');
-    const inputWrap = el('<div class="row actual-fill-row"></div>');
-    const input = el(`<input type="number" class="actual-input" placeholder="填实际用时" min="0" max="240" inputmode="numeric" />`);
+    const inputWrap = el('<div class="actual-fill-row"></div>');
+    const inputId = `actual-${item.id}`;
+    const input = el(`<input type="number" id="${inputId}" class="actual-input" placeholder="填实际用时" min="0" max="240" inputmode="numeric" />`);
     const saveBtn = el('<button class="primary">保存</button>');
-    const skipBtn = el('<button class="ghost">跳过</button>');
+    const skipBtn = el('<button class="secondary">先不填</button>');
+    // 左边说清楚"不做会怎样": 不记录就用预估 (后端统计口径就是
+    // COALESCE(actual_minutes, est_minutes)), 家长什么都不操作也不会丢数据。
+    const head = el(`<div class="actual-fill__head">` +
+      `<label class="actual-fill__label" for="${inputId}">实际用时</label>` +
+      `<span class="actual-fill__hint"></span></div>`);
+    head.querySelector('.actual-fill__hint').textContent = item.est_minutes != null
+      ? `不填则按预估 ${item.est_minutes} 分统计`
+      : '这条没有预估用时, 建议填一下';
+    const ctl = el('<div class="actual-fill__ctl">' +
+      '<span class="actual-fill__field"></span>' +
+      '<span class="actual-fill__btns"></span></div>');
+    const field = ctl.querySelector('.actual-fill__field');
+    field.append(input, el('<span class="actual-fill__unit">分钟</span>'));
+    ctl.querySelector('.actual-fill__btns').append(saveBtn, skipBtn);
+    inputWrap.append(head, ctl);
+    // 边框画在 .actual-fill__field 上 (输入框自己无边框), 所以报错态要同时
+    // 标到外层 —— 只给 input 加 error 类在视觉上等于没报错。
+    const clearError = () => { input.classList.remove('error'); field.classList.remove('is-error'); };
     saveBtn.addEventListener('click', async () => {
       const v = parseInt(input.value, 10);
       if (isNaN(v) || v < 0 || v > 240) {
         input.classList.add('error');
+        field.classList.add('is-error');
         toast('用时需在 0~240 分钟之间');
         return;
       }
@@ -1703,14 +1733,17 @@ function renderAssignment(item, withStatus, onChange, focusActualFor) {
         refresh();
       } catch (e) { toast('保存失败: ' + e.message); }
     });
+    // 「先不填」= 这次不记录, 之后仍可用「补用时」补。它必须住在面板里:
+    // 面板展开后家长的视线在卡片上, 只留 actions 里那颗「取消」等于没有
+    // "我就按预估算"的出口 (而这正是最常见的答案)。
     skipBtn.addEventListener('click', () => {
-      input.classList.remove('error');
-      input.value = '';
-      input.placeholder = '不填则按预估时间统计';
-      toast('本次不记录用时, 之后仍可补填');
+      toast(item.est_minutes != null
+        ? `本次不记录, 按预估 ${item.est_minutes} 分统计`
+        : '本次不记录用时, 之后仍可补填');
+      collapse();
     });
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveBtn.click(); });
-    inputWrap.append(input, saveBtn, skipBtn);
+    input.addEventListener('input', clearError);   // 一开始改就把红框撤掉, 不用等再点保存
 
     // 触发按钮: 文案说明动作, 不用图标 —— "补用时"三个字比一个沙漏
     // 更难误解, 而这里正是需要被看懂的一步。
@@ -1718,8 +1751,8 @@ function renderAssignment(item, withStatus, onChange, focusActualFor) {
     // 它同时是展开/收起的切换: 展开后按钮不消失, 只换成「取消」, 点它
     // 回到紧凑态。初版是展开时把按钮删掉换输入行, 结果展开后就再没有
     // 返回路径, 家长只能刷新页面 (2026-10-12 用户反馈)。
-    // 「跳过」是"这次不记录", 与「取消」的"关掉这个面板"语义不同,
-    // 两者都要留: 前者会清输入并提示, 后者只是收起。
+    // 「先不填」是"这次不记录", 与「取消」的"关掉这个面板"语义不同,
+    // 两者都要留: 前者明确告诉家长"不填也有兜底", 后者只是收起。
     const fillBtn = el(`<button class="status-btn fill-actual">补用时</button>`);
     let expanded = false;
     const expand = () => {
@@ -1739,14 +1772,14 @@ function renderAssignment(item, withStatus, onChange, focusActualFor) {
     const collapse = () => {
       expanded = false;
       fillBtn.textContent = '补用时';
-      input.classList.remove('error');
+      clearError();
       input.value = '';
       fillRow.replaceChildren();      // 清空容器 -> CSS 的 :not(:empty) 恢复 display:contents, 行高回落
       fillBtn.focus();                // 焦点交还按钮: 否则它会掉到 body, 键盘用户下一步得从头 Tab
     };
     fillBtn.addEventListener('click', () => (expanded ? collapse() : expand()));
     actions.appendChild(fillBtn);
-    actions.appendChild(fillRow);
+    row.appendChild(fillRow);          // 挂行尾, 不进 actions: 见上面 2026-12-04 的说明
 
     // 只在"家长刚点了这一条的完成"时才自动展开并 focus。
     // 不能对每条待补用时的作业都自动展开 —— 否则只是翻看某一天的

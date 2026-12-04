@@ -1220,14 +1220,143 @@ tr.is-optional .muted {
    flex 当成一个换行单位, 把后面的按钮挤到第三行), 点「补用时」后
    才拿到 flex-basis:100% 独占一行。 */
 .assignment-row .actual-fill { display: contents; }
+/* 展开后用 block 而不是 flex: 容器是 column 布局, 面板要**铺满整行宽度**。
+   写成 flex 的话面板只会被内容撑到 max-content (实测 495px, 右边空一截),
+   窄屏上还会被迫折成两行。 */
 .assignment-row .actual-fill:not(:empty) {
-  display: flex;
+  display: block;
   flex: 1 0 100%;
 }
+
+/* ===== 12.1 补用时面板 (2026-12-04 重排) =====
+   用户截图批注"这里的布局太丑了": 面板原先挂在 .row-actions 里, 展开后
+   独占一行, 把排在它后面的「编辑 / 开始计时」挤到下一行并左对齐, 左边
+   还空着一截, 整条看起来像掉了零件。
+   现在它挂到**行尾**, 是一张通栏的琥珀小卡片 —— 琥珀 = "还有件事没做",
+   与行首那颗小圆点、入口按钮同色, 三处一起把这条标成"待补"。
+   卡片把三件事圈在一起, 家长一眼读完:
+     做什么(实际用时) / 不做会怎样(不填则按预估统计) / 怎么做(输入+保存)。
+   面板内的输入框与按钮一律用 .actual-fill-row 作用域, 避免与全局
+   input[type=number] / button.primary 互相压特异度。 */
 .assignment-row .actual-fill-row {
   display: flex;
-  gap: var(--space-2);
   flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  background: var(--warn-soft);
+  border: 1px solid color-mix(in srgb, var(--status-doing) 22%, transparent);
+  border-radius: var(--radius-lg);
+}
+.assignment-row .actual-fill__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--space-2);
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.assignment-row .actual-fill__label {
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--text-1);
+  white-space: nowrap;
+}
+.assignment-row .actual-fill__hint {
+  font-size: var(--fs-caption-sm);
+  color: var(--text-2);
+}
+.assignment-row .actual-fill__ctl {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+/* 数字框 + 单位合成一个控件: 边框画在外层, 输入框自己只留数字, 这样
+   "20 分钟"读起来是一个量, 而不是"一个框 + 一段说明文字"。 */
+.assignment-row .actual-fill__field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-right: var(--space-2);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  transition: border-color .12s, box-shadow .12s;
+}
+.assignment-row .actual-fill__field:focus-within {
+  border-color: var(--status-doing);
+  box-shadow: 0 0 0 3px rgba(143, 86, 0, 0.16);
+}
+/* 校验失败时整只控件变红: 输入框自己已经没有边框了 (边框在外层),
+   只给 input 加 error 类在视觉上等于没报错。
+   不用 :has() —— 项目明令禁用 (老浏览器会让整条规则整条失效), 改由 JS
+   在校验失败时给外层加 .is-error。 */
+.assignment-row .actual-fill__field.is-error {
+  border-color: var(--status-overdue);
+  box-shadow: 0 0 0 3px rgba(194, 50, 31, 0.14);
+}
+/* 特异度与 .assignment-row.pending-actual .actual-input 同为 (0,3,0),
+   靠源码顺序(写在它之后)取胜 —— 这条规则必须留在上面那条的后面。 */
+.assignment-row .actual-fill-row .actual-input {
+  width: 96px;
+  min-height: 30px;
+  padding: var(--space-1) var(--space-2);
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  text-align: right;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-1);
+  /* 去掉原生上下箭头: 它会压在数字右边, 与「分钟」单位挤在一起 (截图复核)。
+     家长只会直接敲数字, 箭头在这个场景里是纯噪音。 */
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+/* 焦点环由外层 .actual-fill__field:focus-within 承担, 输入框自己不再重复画。 */
+.assignment-row .actual-fill-row .actual-input:focus-visible { outline: none; }
+.assignment-row .actual-fill-row .actual-input::-webkit-outer-spin-button,
+.assignment-row .actual-fill-row .actual-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.assignment-row .actual-fill__unit {
+  font-size: var(--fs-caption-sm);
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.assignment-row .actual-fill__btns {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+/* 「保存」用琥珀实心而不是全局的近黑实心: 面板本身是琥珀底, 近黑块压在上面
+   又重又脏 (用户批注的就是它)。#8F5600 上白字约 5.9:1, 达 AA。 */
+.assignment-row .actual-fill-row button.primary {
+  min-height: 30px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--status-doing);
+  border-color: var(--status-doing);
+  color: #FFFDF8;
+  font-weight: 600;
+}
+.assignment-row .actual-fill-row button.primary:hover:not(:disabled) {
+  background: var(--status-doing);
+  opacity: 0.9;
+}
+/* 「先不填」必须是看得见的按键 (secondary 有边框有底色); ghost 在这个项目里
+   已被用户两次批注"看着不像按键"。 */
+.assignment-row .actual-fill-row button.secondary {
+  min-height: 30px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-caption);
+  color: var(--text-2);
 }
 
 /* 「补用时」按钮: 它是待补状态的唯一入口, 用琥珀描边与默认次操作区分,
@@ -3453,6 +3582,16 @@ footer {
   .cal-cell { min-height: 44px; }
   /* 桌面端为省空间把数字框限到 88px, 手机上 16px 字号放不下三位数+单位 */
   .assignment-row .actual-input { width: 100%; }
+  /* 补用时面板 (2026-12-04): 手机上控件铺满整行, 单位「分钟」仍贴在数字右边;
+     两颗按键保持并排, 不再各自撑满 —— 铺满会让"保存/先不填"看起来同等重要。 */
+  .assignment-row .actual-fill-row .actual-input { width: 100%; min-height: 44px; }
+  .assignment-row .actual-fill__ctl { width: 100%; margin-left: 0; }
+  .assignment-row .actual-fill__field { flex: 1 1 auto; min-width: 0; }
+  .assignment-row .actual-fill__btns { flex: 0 0 auto; }
+  /* 面板里的两颗按键在基础规则被压到 30px (0,3,1 高于这里的裸 button),
+     手机上必须补回 44px 触控目标, 否则手指点不准。 */
+  .assignment-row .actual-fill-row button.primary,
+  .assignment-row .actual-fill-row button.secondary { min-height: 44px; }
   .prompt-body input { height: 52px; }
   .preview-table input[type="number"] { max-width: none; }
 
