@@ -3209,9 +3209,15 @@ async function loadBaselines() {
 
 function renderPreviewTable(items, batchId) {
   const result = document.getElementById('parse-result');
+  // 待确认行: AI 没识别出归属日, 或置信度低默认没勾选。一键确认按钮只对
+  // 这些行生效, 不会去动家长自己勾/取消过的普通行。
+  const pendingCount = items.filter(it => !it.due_date || normalizeConfidence(it.confidence) === 'low').length;
   result.innerHTML = `
     <h3>预览 / 编辑 (${items.length} 条)</h3>
-    <p class="muted">带 ⚠ 的几行 AI 没能完全读准, 已经高亮出来并且没有勾选, 麻烦你确认一下</p>
+    <p class="muted preview-hint">
+      带 ⚠ 的几行 AI 没能完全读准, 已经高亮出来并且没有勾选, 麻烦你确认一下
+      ${pendingCount ? '<button type="button" id="btn-confirm-pending" class="secondary" title="按当前批次归属日补齐空白日期并勾选待确认行，不会提交入库">一键确认并勾选</button>' : ''}
+    </p>
     <table class="preview-table">
       <thead><tr>
         <th>勾</th><th>科目</th><th>任务名</th><th>归属日</th>
@@ -3239,6 +3245,7 @@ function renderPreviewTable(items, batchId) {
     const noAiDate = !it.due_date;
     // 设计 §9 坑 3: 低置信度默认不勾选, 强制家长过目
     const checkedDefault = conf !== 'low' && !noAiDate;
+    tr.dataset.needsConfirm = (conf === 'low' || noAiDate) ? '1' : '0';
     // 表格不再显示/编辑「截止」列, 但 AI 解析出的 deadline_time 不能丢 ——
     // 「周四早读 8:20 听写」这类信息只有 AI 能提取出来, 家长在表里点不出来的。
     // 存到 data- 属性, collectRows 原样带进入库请求。
@@ -3280,7 +3287,18 @@ function renderPreviewTable(items, batchId) {
       <td class="col-src" data-label="原文"><small title="${escapeAttr(it.source_span || '')}">${escapeAttr(it.source_span || '')}</small></td>
       <td class="col-del"><button class="ghost row-del" aria-label="删除这一行">删</button></td>
     `;
-    tr.querySelector('.row-del').addEventListener('click', () => tr.remove());
+    tr.querySelector('.row-del').addEventListener('click', () => {
+      tr.remove();
+      const pendingBtn = result.querySelector('#btn-confirm-pending');
+      if (pendingBtn && !result.querySelector('tbody tr[data-needs-confirm="1"]')) pendingBtn.remove();
+    });
+    // 家长手动选了日期, 红框和「待确认」提示就该立刻消失, 不能一直挂着。
+    const dueInput = tr.querySelector('[data-field="due_date"]');
+    if (dueInput) {
+      const onDuePicked = () => { if (dueInput.value) clearNeedDate(dueInput); };
+      dueInput.addEventListener('change', onDuePicked);
+      dueInput.addEventListener('input', onDuePicked);
+    }
     // 科目列是三段按钮: 78px 的列装不下下拉箭头 (设计 §五), 换成分段按钮
     // 贴住单元格两侧。值落在 hidden input 里 —— collectRows() 读的还是
     // [data-field="subject"], 一行都不用改。
@@ -3302,8 +3320,56 @@ function renderPreviewTable(items, batchId) {
   // 预览表是动态生成的, 必须在这时才绑定 flatpickr ——
   // 否则新出现的日期框仍是原生控件。删行不影响已绑定的实例。
   initDatePickersIn(result);
+  const pendingBtn = result.querySelector('#btn-confirm-pending');
+  if (pendingBtn) pendingBtn.addEventListener('click', () => confirmPendingRows(result));
   result.querySelector('#btn-confirm').addEventListener('click', () => confirmBatch(batchId, result));
   result.querySelector('#btn-discard').addEventListener('click', () => { result.innerHTML = ''; });
+}
+
+// 去掉某个日期框的「待确认」红框与提示。flatpickr 初始化时把原框的
+// class 复制给了可见的 altInput, 两边都要摘, 否则可见框仍然标红。
+function clearNeedDate(input) {
+  if (!input) return;
+  input.classList.remove('need-date');
+  const inst = input._fpInstance;
+  if (inst && inst.altInput) inst.altInput.classList.remove('need-date');
+  const cell = input.closest('td');
+  const hint = cell && cell.querySelector('.need-date-hint');
+  if (hint) hint.remove();
+}
+
+// 填日期要同时同步 flatpickr 的可见框: altInput 模式下直接写 .value
+// 原始框, 界面上看到的仍然是空的。
+function fillDateInput(input, dateStr) {
+  const inst = input && input._fpInstance;
+  if (inst && typeof inst.setDate === 'function') inst.setDate(dateStr, false);
+  else if (input) input.value = dateStr;
+}
+
+// 「一键确认并勾选」: 只补前端表格数据, 不发请求、不提交入库。
+// 归属日留空的行按批次归属日(entry-date, 与 placeholder 同源)补齐;
+// 已经有日期的行(如低置信度行)保留原值。随后勾选复选框并清掉高亮。
+function confirmPendingRows(result) {
+  const rows = [...result.querySelectorAll('tbody tr')]
+    .filter(tr => tr.dataset.needsConfirm === '1');
+  if (!rows.length) { toast('没有需要确认的行'); return 0; }
+  const entryDate = document.getElementById('entry-date');
+  const batchDate = (entryDate && entryDate.value) || todayStr();
+  rows.forEach(tr => {
+    const dateInp = tr.querySelector('[data-field="due_date"]');
+    if (dateInp) {
+      if (!dateInp.value) fillDateInput(dateInp, batchDate);
+      clearNeedDate(dateInp);
+    }
+    const checked = tr.querySelector('[data-field="checked"]');
+    if (checked) checked.checked = true;
+    tr.classList.remove('confidence-low');
+    tr.dataset.needsConfirm = '0';
+  });
+  const btn = result.querySelector('#btn-confirm-pending');
+  if (btn) btn.remove();
+  toast(`已确认 ${rows.length} 行（仅填表，未提交），请核对后点「确认入库」`);
+  return rows.length;
 }
 
 function escapeAttr(s) {

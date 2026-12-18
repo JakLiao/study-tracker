@@ -840,3 +840,144 @@ def test_live_deadline_survives_without_input(live):
     others = [i for i in items if i["confidence"] != "high"]
     assert all(i["deadline_time"] is None for i in others), \
         "AI 未给出截止时间的行应提交 null, 而不是空串"
+
+
+# ====== 8. 一键确认待确认行 (2026-12-18) ======
+
+PENDING_HARNESS = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const [htmlPath, appJsPath, fpPath, zhPath] = process.argv.slice(2);
+
+const dom = new JSDOM(fs.readFileSync(htmlPath, 'utf8'), {
+  url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true,
+});
+const w = dom.window, doc = w.document;
+const posts = [];
+w.fetch = async (u, o) => {
+  const s = String(u);
+  const ok = (d) => ({ ok: true, status: 200, text: async () => JSON.stringify(d) });
+  if (s.includes('/assignments/batch') && o && o.method === 'POST') {
+    posts.push({ url: s, body: JSON.parse(o.body) });
+    return ok({ created_ids: [1], skipped: [] });
+  }
+  if (s.includes('/health')) return ok({ ai_model: 'x', ai_reachable: true });
+  return ok({ items: [] });
+};
+w.confirm = () => true; w.alert = () => {}; w.scrollTo = () => {};
+w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+w.eval(fs.readFileSync(fpPath, 'utf8'));
+w.eval(fs.readFileSync(zhPath, 'utf8'));
+w.eval(fs.readFileSync(require('path').join(require('path').dirname(appJsPath), 'charts.js'), 'utf8'));
+w.eval(fs.readFileSync(appJsPath, 'utf8') + '\n;globalThis.__t = { renderPreviewTable };');
+
+const ITEMS = [
+  { subject: '语文', task_name: '无日期待确认', due_date: '', is_optional: false,
+    est_minutes: 10, confidence: 'high', source_span: 'A' },
+  { subject: '数学', task_name: '低置信待确认', due_date: '2026-12-17', is_optional: false,
+    est_minutes: 10, confidence: 'low', source_span: 'B' },
+  { subject: '英语', task_name: '普通正常行', due_date: '2026-12-19', is_optional: false,
+    est_minutes: 10, confidence: 'high', source_span: 'C' },
+];
+
+(async () => {
+  const out = {};
+  const entry = doc.getElementById('entry-date');
+  entry.value = '2026-12-18';
+  w.__t.renderPreviewTable(ITEMS, 99);
+  const rows = () => [...doc.querySelectorAll('.preview-table tbody tr')];
+  const btn = () => doc.getElementById('btn-confirm-pending');
+  out.before = {
+    hasBtn: !!btn(),
+    needs: rows().map(tr => tr.dataset.needsConfirm),
+    checked: rows().map(tr => tr.querySelector('[data-field="checked"]').checked),
+    dates: rows().map(tr => tr.querySelector('[data-field="due_date"]').value),
+    needDate: rows().map(tr => tr.querySelector('[data-field="due_date"]').classList.contains('need-date')),
+    hints: doc.querySelectorAll('.need-date-hint').length,
+  };
+
+  // 家长手动取消勾选普通行, 一键确认不应把它重新勾上
+  rows()[2].querySelector('[data-field="checked"]').checked = false;
+  btn().dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+
+  const dateInputs = rows().map(tr => tr.querySelector('[data-field="due_date"]'));
+  out.afterClick = {
+    posts: posts.length,  // 只填前端, 不能提交
+    hasBtn: !!btn(),
+    dates: dateInputs.map(i => i.value),
+    altDates: dateInputs.map(i => i._fpInstance && i._fpInstance.altInput ? i._fpInstance.altInput.value : null),
+    needDate: dateInputs.map(i => i.classList.contains('need-date')),
+    altNeedDate: dateInputs.map(i => !!(i._fpInstance && i._fpInstance.altInput && i._fpInstance.altInput.classList.contains('need-date'))),
+    hints: doc.querySelectorAll('.need-date-hint').length,
+    checked: rows().map(tr => tr.querySelector('[data-field="checked"]').checked),
+    lowClass: rows().map(tr => tr.classList.contains('confidence-low')),
+    needs: rows().map(tr => tr.dataset.needsConfirm),
+  };
+
+  // 填好后点「确认入库」应能提交三条中的被勾选行(普通行仍按家长手动取消)
+  doc.getElementById('btn-confirm').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await new Promise(r => setTimeout(r, 250));
+  out.batch = posts.length ? posts[0].body : null;
+  console.log(JSON.stringify(out));
+  process.exit(0);
+})();
+"""
+
+
+@pytest.fixture(scope="module")
+def pending_live() -> dict:
+    if not jsdom_available:
+        pytest.skip("需要 node 与 jsdom 才能跑前端集成测试")
+    h = ROOT / "tmp" / "_pv_pending_harness.js"
+    h.parent.mkdir(exist_ok=True)
+    h.write_text(PENDING_HARNESS, encoding="utf-8")
+    try:
+        r = subprocess.run(
+            [node, str(h), str(ROOT / "app/static/index.html"),
+             str(ROOT / "app/static/app.js"),
+             str(ROOT / "app/static/vendor/flatpickr.min.js"),
+             str(ROOT / "app/static/vendor/flatpickr.zh.js")],
+            cwd=ROOT, capture_output=True, text=True, timeout=90)
+        assert r.returncode == 0, f"harness 失败:\n{r.stderr[-1500:]}"
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    finally:
+        if h.exists():
+            h.unlink()
+
+
+@needs_jsdom
+def test_pending_confirm_button_only_fills_frontend(pending_live):
+    before = pending_live["before"]
+    assert before["hasBtn"] is True, "存在待确认行时必须显示一键确认按钮"
+    assert before["needs"] == ["1", "1", "0"], before["needs"]
+    assert before["checked"] == [False, False, True], "默认低置信度/无日期行不勾选"
+    assert before["dates"] == ["", "2026-12-17", "2026-12-19"]
+    assert before["needDate"] == [True, False, False]
+    assert before["hints"] == 1
+
+    after = pending_live["afterClick"]
+    assert after["posts"] == 0, "一键确认只是填前端表格, 绝对不能自动提交入库"
+    assert after["dates"] == ["2026-12-18", "2026-12-17", "2026-12-19"], \
+        "无日期行补批次日期, 已有日期行保留原值"
+    assert after["altDates"] == ["2026-12-18", "2026-12-17", "2026-12-19"], \
+        "flatpickr 可见框必须同步显示补好的日期"
+    assert after["needDate"] == [False, False, False]
+    assert after["altNeedDate"] == [False, False, False], "可见框的红框也要清掉"
+    assert after["hints"] == 0, "确认后不应再挂「待确认」提示"
+    assert after["checked"] == [True, True, False], \
+        "待确认行被勾选; 家长手动取消勾选的普通行不能被顺手改回去"
+    assert after["lowClass"] == [False, False, False]
+    assert after["needs"] == ["0", "0", "0"]
+    assert after["hasBtn"] is False, "没有待确认行后按钮应消失"
+
+
+@needs_jsdom
+def test_pending_confirm_then_submit(pending_live):
+    """一键确认后再点确认入库, 补齐的日期和勾选状态要能正常提交。"""
+    body = pending_live["batch"]
+    assert body and body["batch_id"] == 99
+    items = body["items"]
+    assert len(items) == 2
+    first = next(i for i in items if i["task_name"] == "无日期待确认")
+    assert first["due_date"] == "2026-12-18"
+    assert first["confidence"] == "high"
