@@ -19,10 +19,10 @@ def health() -> HealthResponse:
             conn.execute("SELECT 1").fetchone()
     except psycopg.Error:
         db_ok = False
-    # ai_reachable: 仅基于 Key 是否配置判断 (不真发请求, 避免每次都打 AI)
+    # ai_reachable: 仅基于当前通道是否配置完整判断 (不真发请求, 避免每次都打 AI)
     return HealthResponse(
         status="ok",
         ai_reachable=config.ai_configured(),
-        ai_model=config.MINIMAX_MODEL,
+        ai_model=config.active_model(),
         db_ok=db_ok,
     )

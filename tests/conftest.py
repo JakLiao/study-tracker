@@ -40,6 +40,9 @@ if not TEST_DATABASE_URL:
 
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["MINIMAX_API_KEY"] = ""  # 测试默认不调 AI
+# 测试固定走云端通道: 本机 .env 可能把默认通道切到 lmstudio (本地模型),
+# 不钉住的话"未配 Key 时 AI 不可用"这类断言会随本机配置变红.
+os.environ["AI_PROVIDER"] = "minimax"
 
 BUSINESS_TABLES = (
     "families",
@@ -106,6 +109,8 @@ def isolated_db(ensure_test_database):
     # 有些用例会临时注入假 Key 并 reload config, 这里统一复位,
     # 避免"AI 是否可用"的断言受上一个用例的残留影响。
     cfg_mod.MINIMAX_API_KEY = ""
+    cfg_mod.AI_PROVIDER = "minimax"
+    cfg_mod.PROVIDER_OVERRIDE = None
     with connect() as conn:
         conn.execute(
             "TRUNCATE " + ", ".join(BUSINESS_TABLES) + " RESTART IDENTITY CASCADE"

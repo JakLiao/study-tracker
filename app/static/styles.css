@@ -2475,6 +2475,44 @@ button.primary.modal-danger:hover:not(:disabled) {
   min-height: 34px;
 }
 
+/* AI 解析通道切换 (设置页): 两个互斥选项做成胶囊按钮组,
+   当前选中项用主色高亮, 与 .qa-kind 视觉体系一致。 */
+.ai-provider-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.ai-provider-opt {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  padding: 0 var(--space-3);
+  min-height: 34px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-caption);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.ai-provider-opt:hover { background: var(--surface-2); }
+.ai-provider-opt.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--warn-ink);
+  font-weight: 600;
+}
+.ai-provider-opt:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.ai-provider-hint {
+  flex: 1 1 100%;
+  font-size: var(--fs-caption-sm);
+  color: var(--text-3);
+}
+
 /* 窄屏: 标签独占一行, 输入框与按钮仍在同一行 */
 @media (max-width: 480px) {
   .setting-card { gap: var(--space-2); }

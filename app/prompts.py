@@ -174,7 +174,7 @@ def build_messages(raw_text: str, today: date | None = None) -> list[dict]:
 def example_user_payload() -> dict:
     """用于测试的样例 payload (不真发请求)."""
     return {
-        "model": "MiniMax-M3",
+        "model": "MiniMax-M3.1-Flash",
         "messages": build_messages("9.21 英语\n1. 一起作业; 2. 描写本 P11-12; 3. 背课文 P18-19。"),
         "temperature": 0.2,
         "response_format": {"type": "json_object"},  # 引导 JSON 输出

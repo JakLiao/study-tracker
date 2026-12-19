@@ -169,7 +169,7 @@ def parse_with_settings(app_client, monkeypatch):
     def fake_call(raw_text):
         return {"content": json.dumps(ai_output, ensure_ascii=False), "model": "test-mock"}
 
-    monkeypatch.setattr(parse_mod, "call_minimax", fake_call)
+    monkeypatch.setattr(parse_mod, "call_ai", fake_call)
     return app_client
 
 

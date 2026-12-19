@@ -107,7 +107,7 @@ def test_real_9_21_sample_builds():
 def test_example_user_payload_runs():
     """example_user_payload 是 prompts 里的辅助函数, 也得能跑."""
     payload = example_user_payload()
-    assert payload["model"] == "MiniMax-M3"
+    assert payload["model"] == "MiniMax-M3.1-Flash"
     assert payload["temperature"] == 0.2
     assert payload["response_format"] == {"type": "json_object"}
     assert isinstance(payload["messages"], list)

@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 
 from .. import config
-from ..ai_client import call_minimax, parse_ai_response
+from ..ai_client import call_ai, parse_ai_response
 from ..errors import AIFormatError, EmptyTextError, TextTooLongError
 from ..models import ParsedItem
 from ..prompts import build_messages  # noqa: F401  便于 monkeypatch 测试
@@ -34,8 +34,8 @@ def _failure_envelope(error: dict[str, Any]) -> dict[str, Any]:
         "error": error,
         "batch_id": None,
         "items": error.get("items", []),
-        "model_version": config.MINIMAX_MODEL,
-        # Key 缺失 -> ai_reachable=False; 其余 (超时/网络/格式) -> ai_reachable=True
+        "model_version": config.active_model(),
+        # 通道未配置 (AI_KEY_MISSING) -> ai_reachable=False; 其余 (超时/网络/格式) -> ai_reachable=True
         "ai_reachable": code != "AI_KEY_MISSING",
         # 兼容旧前端 fallback (前端可能仍读 message)
         "message": msg,
@@ -57,9 +57,9 @@ def parse_endpoint(payload: dict[str, Any]) -> dict:
     raw = payload.get("raw_text", "")
     raw = _check_text(raw if isinstance(raw, str) else "")
 
-    result = call_minimax(raw)
+    result = call_ai(raw)
 
-    # ====== 结构化错误分支 (call_minimax 内部已重试, 不再抛异常) ======
+    # ====== 结构化错误分支 (call_ai 内部已重试, 不再抛异常) ======
     if isinstance(result, dict) and result.get("ok") is False:
         err = result.get("error") or {"code": "AI_UNKNOWN", "message": "AI 解析失败", "items": []}
         logger.warning("AI parse error: %s - %s", err.get("code"), err.get("message"))

@@ -4,7 +4,7 @@
 
 - **架构**：FastAPI + PostgreSQL + 原生 HTML/CSS/JS。不引入前端框架 / ORM（迁移用手写版本化迁移器）。
 - **数据**：存在本机 PostgreSQL 实例（默认 docker 容器 `study-pg`），不上传任何服务器。
-- **AI**：MiniMax 国内站，Key 走环境变量。**Key 缺失时 AI 解析不可用，其余功能全部正常。** 只做通知结构化，不做解题 / 批改。
+- **AI**：两条通道二选一，由 `AI_PROVIDER` 决定——云端 MiniMax 国内站（默认，Key 走环境变量）或本机 LM Studio 里的本地模型（原文不出本机）。**通道未配置时 AI 解析不可用，其余功能全部正常。** 只做通知结构化，不做解题 / 批改。
 - **角色**：同一页面内切换孩子端 / 家长端；孩子端看任务、计时、灵宠，家长端编排计划、看统计、管设置。
 
 ---
@@ -133,10 +133,16 @@ bash service.sh start
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `MINIMAX_API_KEY` | 空 | **必填**才有 AI。从 [MiniMax 控制台](https://api.minimaxi.com) 获取。留空则 AI 解析禁用，手动录入仍可用 |
-| `MINIMAX_MODEL` | `MiniMax-M3` | 模型版本 |
-| `MINIMAX_API_BASE` | `https://api.minimaxi.com` | 国内站。国际站换成对应域名 |
+| `AI_PROVIDER` | `minimax` | 首次启动写入设置表的初始解析通道：`minimax`（云端 `MiniMax-M3.1-Flash`）或 `lmstudio`（本机 LM Studio `nanbeige`）。之后在设置页「AI 解析通道」切换即可即时生效、无需重启，且设置页选择优先于本变量；写错的值按 `minimax` 处理并打警告日志 |
+| `MINIMAX_API_KEY` | 空 | 云端通道**必填**才有 AI。从 [MiniMax 控制台](https://platform.minimax.cn) 获取。留空则云端通道不可用（设置页可切到本地通道），手动录入仍可用 |
+| `MINIMAX_MODEL` | `MiniMax-M3.1-Flash` | 云端模型版本（调用层会按模型名自动适配 M3.1 的 `thinking: adaptive` + `reasoning_effort: low`；旧 `MiniMax-M3` 仍兼容） |
+| `MINIMAX_API_BASE` | `https://api.minimax.cn/v1` | 官方 OpenAI 兼容入口（走 `/chat/completions`）；旧根地址 `https://api.minimaxi.com` 仍兼容并自动拼旧端点 |
 | `MINIMAX_TIMEOUT` | `120` | 单次调用超时（秒）。内部还有 1 次退避重试，最坏约 `120 + 2 + 120 = 242s` |
+| `LMSTUDIO_API_BASE` | `http://127.0.0.1:1234/v1` | 本地通道生效时使用。LM Studio 的 OpenAI 兼容服务地址，写不写 `/v1` 都行。**WSL2 里访问 Windows 宿主机上的 LM Studio 要把 `127.0.0.1` 换成 `host.docker.internal`** |
+| `LMSTUDIO_MODEL` | `nanbeige` | 本地模型名。LM Studio 支持简写模糊匹配（`nanbeige` 会命中已加载的 `nanbeige4.3-3b`）；完整 id 用 `curl {base}/models` 查 |
+| `LMSTUDIO_API_KEY` | 空 | 可选。LM Studio 默认不校验鉴权，留空就不会发 `Authorization` 头 |
+| `LMSTUDIO_TIMEOUT` | `180` | 单次调用超时（秒）。本地小模型可能比云端慢，内部同样有 1 次退避重试 |
+| LM Studio 上下文长度 | 模型加载设置里选 `16K`（实际显示 16128） | 本应用用 `/v1/chat/completions`，请求里不能指定 context，需要在 LM Studio 加载模型时设置。单日录入（实测 9.21 样本输入 2254 tokens + 输出 1015 tokens）16K 足够；上限 10000 字的超长粘贴建议 32K |
 | `HOST` | `127.0.0.1` | 监听地址。**改成 `0.0.0.0` 才能被局域网其他设备访问** |
 | `PORT` | `8876` | 监听端口。与 `run.sh` / `service.sh` / `app/config.py` 一致。**8765 已被 serve_gallery.py 占用，不要改回** |
 | `DATABASE_URL` | 无默认，**必填** | 数据库连接串（`postgresql://用户:密码@主机:端口/库名`）。**密码只写在 `.env`，代码与本文档都不留明文**；`.env.example` 里是占位符 `CHANGE_ME`。生产 / 远端换这一行即可 |
@@ -147,7 +153,9 @@ bash service.sh start
 
 `.env` 解析规则：按 `KEY=VALUE` 逐行，跳过空行与 `#` 注释，不支持引号嵌套；**已存在的系统环境变量不会被 `.env` 覆盖**。
 
-> 关于 `thinking` 深度：作业拆分只是结构化抽取，不需要深度推理，请求里固定带 `thinking: {"type": "disabled"}` 关闭思考，实测延迟从 2.81s 降到 1.22s、token 从 337 降到 144。`reasoning_effort=low` 那种降档参数属于 M3.1-Flash-Preview，**MiniMax-M3 不支持**，传了会被静默忽略。
+> 关于 `thinking` 深度（仅云端通道）：`MiniMax-M3.1-Flash` 只接受 `thinking: {"type": "adaptive"}`（传 `disabled` 会被 400 拒绝，报 `requires adaptive thinking`），因此调用层对 M3.1 系列固定发 `adaptive` + `reasoning_effort: "low"`（降档省时省 token，不传 `temperature`）。旧的 `MiniMax-M3` 仍按原契约发 `thinking: {"type": "disabled"}` + `temperature: 0.2`。
+>
+> 本地通道（LM Studio）**不发** `thinking` —— llama.cpp 不认这个字段；改为发 LM Studio 自己的 `reasoning_effort: "none"` 关闭思考。实测 `nanbeige4.3-3b` 在 9.21 真实样本上：不关思考超过 180s 超时，关掉后 `reasoning_tokens=0`、约 10s 返回。本地思考模型的推理过程即使出现在响应的 `reasoning_content` 里，解析也只读 `content`；万一 `<think>...</think>` 混进正文，会在取 JSON 之前先剥掉。
 
 ---
 
@@ -236,7 +244,7 @@ npm run test:js
 
 > **为什么 `package.json` 要入库**：jsdom 用例是 `pytest.mark.skipif` 保护的 —— 没装 jsdom 时它们**静默 skip**，pytest 依然显示全绿，但前端断言一条都没跑。依赖声明入库后，`npm install` 一步就能补齐。若看到 `-rs` 输出里成片的 `SKIPPED ... 需要 node 与 jsdom`，就是这一步没做。
 
-> `tests/e2e/test_real_ai_parsing.py` 是**手工脚本不是 pytest 用例**（文件内无 `test_` 函数，pytest 收集到 0 条）——它会真打 AI 并消耗额度，故刻意不转成 pytest。需真实打 AI 时用 `python3 tests/e2e/test_real_ai_parsing.py` 手工跑。
+> `tests/e2e/test_real_ai_parsing.py` 是**手工脚本不是 pytest 用例**（文件内无 `test_` 函数，pytest 收集到 0 条）——它会真打当前配置的 AI 通道（云端消耗额度，本地不消耗），故刻意不转成 pytest。需真实打 AI 时用 `python3 tests/e2e/test_real_ai_parsing.py` 手工跑。
 
 ---
 
@@ -324,7 +332,7 @@ study-tracker/
 │   ├── migrations/       # 版本化迁移（schema_meta / dry-run / 事务回滚）
 │   ├── models.py         # pydantic DTO
 │   ├── prompts.py        # AI Prompt 模板
-│   ├── ai_client.py      # MiniMax 调用 + JSON 健壮解析
+│   ├── ai_client.py      # AI 调用（MiniMax 云端 / LM Studio 本地）+ JSON 健壮解析
 │   ├── errors.py         # 统一错误响应
 │   ├── seed.py           # 启动时写入默认设置
 │   ├── services/         # 业务逻辑（作业/复盘/日结/训练/周计划/报告/孩子端/导出/设置）
@@ -355,10 +363,11 @@ study-tracker/
 
 ## 9. 数据与安全
 
-- `MINIMAX_API_KEY` 只从环境变量 / `.env` 读，**不入代码、不打印、不出现在日志或错误响应里**
+- `MINIMAX_API_KEY` / `LMSTUDIO_API_KEY` 只从环境变量 / `.env` 读，**不入代码、不打印、不出现在日志或错误响应里**
 - `.env`、`data/study.db`、`run/`、`tmp/`、`artifacts/` 均已 gitignore
 - 健康检查只返回 `ai_reachable: bool`
-- 数据在本机 PostgreSQL 实例中，除 AI 解析请求外无任何外发
+- 数据在本机 PostgreSQL 实例中；`AI_PROVIDER=minimax` 时除 AI 解析请求外无任何外发，`AI_PROVIDER=lmstudio` 时通知原文只发往本机 LM Studio、**不出本机**
+- 通道选择是显式的：本地服务连不上时直接报错，**不会**悄悄改用云端把原文发出去
 - 家长 PIN 以 PBKDF2 哈希存储，不保存明文；孩子端切家长端需校验
 - 当前是**单家庭**模型：数据按 `family_id` / `child_id` 收口，但还没有登录、邀请成员和多孩子切换
 
@@ -373,6 +382,8 @@ study-tracker/
 | 症状 | 处理 |
 |---|---|
 | 启动提示 `MINIMAX_API_KEY 未配置` | 是警告不是错误，服务正常启动，仅 AI 解析不可用 |
+| 本地模型报 `AI 请求失败: ConnectionError` | LM Studio 没启动或没开 Local Server；WSL2 里 `LMSTUDIO_API_BASE` 的 `127.0.0.1` 要换成 `host.docker.internal`。错误文案里会带实际请求的地址 |
+| 本地模型报 `AI 返回 HTTP 404` 且提示 model not found | `LMSTUDIO_MODEL` 与 LM Studio 里的模型 id 对不上，用 `curl {LMSTUDIO_API_BASE}/models` 查实际 id |
 | `/api/health` 返回 `ai_reachable: false` | 同上 |
 | `pip install` 报 externally-managed | 加 `--break-system-packages`，或用 venv |
 | 端口被占 | `bash service.sh start --port 9000` |

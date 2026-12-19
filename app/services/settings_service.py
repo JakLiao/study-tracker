@@ -18,6 +18,7 @@ ALLOWED_KEYS = frozenset({
     "dinner_time",
     "daily_load_limit",
     "ai_model_version",
+    "ai_provider",
 })
 
 
@@ -74,6 +75,12 @@ def update_setting(key: str, raw_value: str) -> dict:
             raise BadSettingValueError("daily_load_limit 必须是整数分钟") from None
         if not 1 <= limit <= 1440:
             raise BadSettingValueError(f"daily_load_limit 必须在 1~1440 分钟, 当前是 {limit}")
+    if key == "ai_provider":
+        # 只允许已实现的通道; 写错了会让解析直接不可用, 必须在入口挡下.
+        if value not in config.AI_PROVIDERS:
+            raise BadSettingValueError(
+                f"ai_provider 只能是 {' / '.join(config.AI_PROVIDERS)}, 当前是 {value!r}"
+            )
     now = datetime.now(timezone.utc)
     with get_conn() as conn:
         conn.execute("BEGIN")
@@ -83,11 +90,38 @@ def update_setting(key: str, raw_value: str) -> dict:
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
                 (key, value, now),
             )
+            if key == "ai_provider":
+                # 同步旧展示字段, 让设置表/导出里的模型版本与当前通道一致
+                model_value = config.model_for_provider(value)
+                conn.execute(
+                    "INSERT INTO settings (key, value, updated_at) VALUES (%s, %s, %s) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                    ("ai_model_version", model_value, now),
+                )
             conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")
             raise
+    if key == "ai_provider":
+        # 提交成功后立刻生效 (当前进程内所有后续请求走新通道, 不需要重启)
+        config.set_provider_override(value)
     return {"key": key, "value": value, "updated_at": now}
+
+
+def load_ai_provider() -> str:
+    """启动时把 settings.ai_provider 载入运行时覆盖; 缺失/非法则跟随环境变量."""
+    raw = get_setting("ai_provider")
+    provider = (raw or "").strip().lower()
+    if provider in config.AI_PROVIDERS:
+        config.set_provider_override(provider)
+    else:
+        config.set_provider_override(None)
+        provider = config.active_provider()
+    # 老库升级: ai_model_version 可能还停在旧默认值 (如 MiniMax-M3), 启动时对齐当前通道
+    expected = config.model_for_provider(provider)
+    if get_setting("ai_model_version") != expected:
+        update_setting("ai_model_version", expected)
+    return provider
 
 
 def get_subject_baseline() -> dict[str, int]:

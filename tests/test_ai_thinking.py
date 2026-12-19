@@ -17,7 +17,7 @@ import json
 import pytest
 import requests
 
-from app import ai_client
+from app import ai_client, config
 
 
 # ====== 测试替身 ======
@@ -48,12 +48,26 @@ def _ok_resp(items: list[dict], *, reasoning: str | None = None) -> _FakeResp:
 
 @pytest.fixture
 def ai_ready(monkeypatch):
-    """配置好 AI Key 并 reload config, 让 call_minimax 能走到发请求这一步."""
-    monkeypatch.setenv("MINIMAX_API_KEY", "sk-fake-key-for-test-only")
-    import importlib
-    import app.config as cfg_mod
-    importlib.reload(cfg_mod)
-    yield cfg_mod
+    """MiniMax-M3 契约测试环境: 直接改 config 属性, 避免 reload 影响其他用例."""
+    monkeypatch.setattr(config, "AI_PROVIDER", "minimax")
+    monkeypatch.setattr(config, "PROVIDER_OVERRIDE", None)
+    monkeypatch.setattr(config, "MINIMAX_API_KEY", "sk-fake-key-for-test-only")
+    monkeypatch.setattr(config, "MINIMAX_MODEL", "MiniMax-M3")
+    monkeypatch.setattr(config, "MINIMAX_API_BASE", "https://api.minimaxi.com")
+    monkeypatch.setattr(config, "MINIMAX_TIMEOUT", 120)
+    yield config
+
+
+@pytest.fixture
+def flash_ready(monkeypatch):
+    """MiniMax-M3.1-Flash 契约测试环境 (强制 adaptive 思考)."""
+    monkeypatch.setattr(config, "AI_PROVIDER", "minimax")
+    monkeypatch.setattr(config, "PROVIDER_OVERRIDE", None)
+    monkeypatch.setattr(config, "MINIMAX_API_KEY", "sk-fake-key-for-test-only")
+    monkeypatch.setattr(config, "MINIMAX_MODEL", "MiniMax-M3.1-Flash")
+    monkeypatch.setattr(config, "MINIMAX_API_BASE", "https://api.minimax.cn/v1")
+    monkeypatch.setattr(config, "MINIMAX_TIMEOUT", 120)
+    yield config
 
 
 @pytest.fixture
@@ -161,10 +175,9 @@ def test_falls_back_when_think_tags_leak_into_content(ai_ready, monkeypatch):
 
 def test_no_key_makes_no_request(monkeypatch):
     """Key 缺失时必须直接短路, 不能发请求."""
-    monkeypatch.setenv("MINIMAX_API_KEY", "")
-    import importlib
-    import app.config as cfg_mod
-    importlib.reload(cfg_mod)
+    monkeypatch.setattr(config, "AI_PROVIDER", "minimax")
+    monkeypatch.setattr(config, "PROVIDER_OVERRIDE", None)
+    monkeypatch.setattr(config, "MINIMAX_API_KEY", "")
 
     called = {"n": 0}
 
@@ -224,3 +237,41 @@ def test_empty_content_still_structured_error(ai_ready, monkeypatch):
     result = ai_client.call_minimax("任意文本")
     assert result["ok"] is False
     assert result["error"]["code"] == "AI_FORMAT"
+
+# ====== MiniMax-M3.1-Flash: 强制 adaptive 思考 ======
+# 文档 (platform.minimax.cn/docs/guides/text-generation):
+# M3.1-Flash 思考强制开启, 传 thinking=disabled 会被 API 400 拒绝;
+# effort 默认 max, 结构化抽取用 low 降耗时/token; 不支持 temperature.
+
+def test_flash_payload_uses_adaptive_thinking(flash_ready, captured_post):
+    ai_client.call_minimax("完成知能 P14")
+    payload = captured_post[0]["payload"]
+    assert payload["model"] == "MiniMax-M3.1-Flash"
+    assert payload["thinking"] == {"type": "adaptive"}
+    assert payload["reasoning_effort"] == "low"
+    assert "temperature" not in payload
+
+
+def test_flash_endpoint_is_openai_chat_completions(flash_ready, captured_post):
+    ai_client.call_minimax("完成知能 P14")
+    assert captured_post[0]["url"] == "https://api.minimax.cn/v1/chat/completions"
+
+
+def test_flash_ignores_reasoning_content(flash_ready, monkeypatch):
+    """思考内容在 reasoning_content 里, 只读 content (里面即使有干扰 JSON 也不管)."""
+    monkeypatch.setattr(
+        ai_client.requests, "post",
+        lambda *a, **k: _FakeResp({
+            "model": "MiniMax-M3.1-Flash",
+            "choices": [{"message": {
+                "role": "assistant",
+                "content": '[{"subject":"数学","task_name":"订正","source_span":"订正"}]',
+                "reasoning_content": '先看原文... 参考 {"subject":"语文"}',
+            }}],
+        }),
+    )
+    result = ai_client.call_minimax("订正")
+    assert "先看原文" not in result["content"]
+    items = ai_client.parse_ai_response(result["content"])
+    assert len(items) == 1
+    assert items[0]["subject"] == "数学"

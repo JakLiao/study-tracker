@@ -6062,7 +6062,7 @@ async function openPlanItemModal(item) {
 // 配置键名对家长毫无意义 (school_dismiss_time 读不出是"放学时间"),
 // 这里给常见项配中文名。原始键仍以小字 code 显示在下方, 便于对照与排错。
 const SETTING_LABELS = {
-  ai_model_version: 'AI 模型版本',
+  ai_provider: 'AI 解析通道',
   daily_load_limit: '每日负荷上限（分钟）',
   dinner_time: '晚餐时间',
   grade: '年级',
@@ -6071,13 +6071,67 @@ const SETTING_LABELS = {
   task_type_baseline_minutes: '各作业类型预估用时（分钟）',
 };
 
+// 设置页的 AI 通道切换: 值必须与后端 config.AI_PROVIDERS 对齐.
+// 选项文案固定为用户使用的两个模型名.
+const AI_PROVIDER_OPTIONS = [
+  { value: 'minimax', label: 'MiniMax M3.1-Flash（云端）' },
+  { value: 'lmstudio', label: 'LM Studio · nanbeige（本地）' },
+];
+
+function renderAiProviderCard(it) {
+  const active = it.value === 'lmstudio' ? 'lmstudio' : 'minimax';
+  const card = el(`<div class="card setting-card ai-provider-card">
+    <div class="setting-label">
+      <span class="setting-name">${escapeAttr(SETTING_LABELS.ai_provider)}</span>
+      <code class="setting-key">ai_provider</code>
+    </div>
+  </div>`);
+  const group = el('<div class="ai-provider-group" role="radiogroup" aria-label="AI 解析通道"></div>');
+  const hint = el('<span class="ai-provider-hint">切换后立即生效，无需重启</span>');
+  let current = active;
+
+  AI_PROVIDER_OPTIONS.forEach(opt => {
+    const on = opt.value === current;
+    const btn = el(`<button type="button" class="ai-provider-opt" role="radio" data-provider="${opt.value}" aria-checked="${on ? 'true' : 'false'}">${escapeAttr(opt.label)}</button>`);
+    if (on) btn.classList.add('active');
+    btn.addEventListener('click', async () => {
+      if (opt.value === current) return;
+      group.querySelectorAll('.ai-provider-opt').forEach(b => { b.disabled = true; });
+      try {
+        await api('PATCH', '/settings/ai_provider', { value: opt.value });
+        current = opt.value;
+        group.querySelectorAll('.ai-provider-opt').forEach(b => {
+          const sel = b.dataset.provider === current;
+          b.classList.toggle('active', sel);
+          b.setAttribute('aria-checked', sel ? 'true' : 'false');
+        });
+        toast('已切换到 ' + opt.label);
+        loadHealth();
+      } catch (e) {
+        toast('保存失败: ' + e.message);
+      } finally {
+        group.querySelectorAll('.ai-provider-opt').forEach(b => { b.disabled = false; });
+      }
+    });
+    group.appendChild(btn);
+  });
+  card.appendChild(group);
+  card.appendChild(hint);
+  return card;
+}
+
 async function loadSettings() {
   const root = document.getElementById('settings-content');
   root.innerHTML = '<p class="muted">加载中…</p>';
   try {
     const r = await api('GET', '/settings');
     const wrap = el('<div class="settings-list"></div>');
+    // AI 通道切换卡放最上面; 旧的 ai_model_version 是只读展示字段 (由后端随切换同步),
+    // 不再渲染成可编辑文本框, 避免家长误以为手改模型名就能换模型.
+    const providerItem = r.items.find(it => it.key === 'ai_provider');
+    if (providerItem) wrap.appendChild(renderAiProviderCard(providerItem));
     r.items.forEach(it => {
+      if (it.key === 'ai_provider' || it.key === 'ai_model_version') return;
       // 短值走紧凑的"标签 + 输入 + 保存"同一行布局(见 .setting-row);
       // JSON 字典内容多, 仍用整块的键值表。
       const card = el(`<div class="card setting-card">

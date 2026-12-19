@@ -53,20 +53,33 @@ def create_app() -> FastAPI:
         description="小学生作业跟踪平台 v1",
     )
 
-    # 启动期: 初始化 DB (建表/迁移) + 默认设置
+    # 启动期: 初始化 DB (建表/迁移) -> 写入缺失的默认设置 (未选过通道时跟随 .env)
+    # -> 载入设置页持久化的通道选择 (优先于 .env), 并对齐 ai_model_version
     init_db()
     seed_settings()
+    from .services import settings_service
+    settings_service.load_ai_provider()
+
+    if config.AI_PROVIDER not in config.AI_PROVIDERS:
+        logger.warning("AI_PROVIDER=%r 不认识, 按 minimax 处理", config.AI_PROVIDER)
 
     if not config.ai_configured():
-        logger.warning(
-            "MINIMAX_API_KEY 未配置, AI 解析不可用, 但手动录入 / 看板 / 打卡 / 复盘 / 导出全部可用"
-        )
+        if config.active_provider() == "lmstudio":
+            logger.warning(
+                "本地模型未配置 (LMSTUDIO_API_BASE / LMSTUDIO_MODEL), AI 解析不可用, "
+                "但手动录入 / 看板 / 打卡 / 复盘 / 导出全部可用"
+            )
+        else:
+            logger.warning(
+                "MINIMAX_API_KEY 未配置, AI 解析不可用, 但手动录入 / 看板 / 打卡 / 复盘 / 导出全部可用"
+            )
     else:
         logger.info(
-            "AI 模型: %s @ %s (timeout=%dss)",
-            config.MINIMAX_MODEL,
-            config.MINIMAX_API_BASE,
-            config.MINIMAX_TIMEOUT,
+            "AI 通道: %s · 模型: %s @ %s (timeout=%ds)",
+            config.active_provider(),
+            config.active_model(),
+            config.active_api_base(),
+            config.active_timeout(),
         )
 
     # 路由

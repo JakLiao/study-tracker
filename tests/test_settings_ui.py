@@ -119,8 +119,12 @@ def test_label_is_html_label_for(app_js):
 def test_chinese_labels_defined(app_js):
     code = _code(app_js)
     assert "SETTING_LABELS" in code
-    for key in ("ai_model_version", "dinner_time", "grade", "school_dismiss_time"):
+    for key in ("ai_provider", "dinner_time", "grade", "school_dismiss_time"):
         assert key in code, f"缺少 {key} 的中文标签"
+    # 两个通道选项要写明模型名
+    assert "ai_provider: 'AI 解析通道'" in code
+    assert "MiniMax M3.1-Flash（云端）" in code
+    assert "LM Studio · nanbeige（本地）" in code
 
 
 def test_original_key_kept_visible(app_js):
@@ -190,13 +194,15 @@ const fs = require('fs');
 const { JSDOM } = require('jsdom');
 const [htmlPath, jsPath, fpPath, zhPath] = process.argv.slice(2);
 const SETTINGS = { items: [
-  { key: 'ai_model_version', value: 'MiniMax-M3' },
+  { key: 'ai_provider', value: 'minimax' },
+  { key: 'ai_model_version', value: 'MiniMax-M3.1-Flash' },
   { key: 'dinner_time', value: '18:30' },
   { key: 'grade', value: '3' },
   { key: 'school_dismiss_time', value: '16:30' },
   { key: 'subject_baseline_minutes', value: '{"语文": 20, "数学": 25, "英语": 15}' },
   { key: 'task_type_baseline_minutes', value: '{"听力": 10}' },
 ]};
+const patches = [];
 const dom = new JSDOM(fs.readFileSync(htmlPath, 'utf8'), {
   url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true,
 });
@@ -204,9 +210,12 @@ const w = dom.window;
 w.fetch = async (u, o) => {
   const s = String(u);
   const ok = (d) => ({ ok: true, status: 200, text: async () => JSON.stringify(d) });
-  if (s.includes('/api/settings') && !(o && o.method === 'PATCH')) return ok(SETTINGS);
+  if (o && o.method === 'PATCH') {
+    patches.push({ url: s, body: o.body ? JSON.parse(o.body) : null });
+    return ok({});
+  }
+  if (s.includes('/api/settings')) return ok(SETTINGS);
   if (s.includes('/health')) return ok({ ai_model: 'x', ai_reachable: true });
-  if (o && o.method === 'PATCH') return ok({});
   return ok({});
 };
 w.confirm = () => true;
@@ -220,7 +229,7 @@ w.eval(fs.readFileSync(jsPath, 'utf8') + '\n;globalThis.__s = () => switchTab("s
   await new Promise(r => setTimeout(r, 300));
   const doc = w.document;
   const cards = [...doc.querySelectorAll('.setting-card')];
-  const short = ['ai_model_version', 'dinner_time', 'grade', 'school_dismiss_time'];
+  const short = ['dinner_time', 'grade', 'school_dismiss_time'];
   const out = { count: cards.length, short: {}, labels: [], kvCards: 0, blockCards: 0 };
   for (const k of short) {
     const c = cards.find(x => x.querySelector(`[data-key="${k}"]`));
@@ -235,6 +244,24 @@ w.eval(fs.readFileSync(jsPath, 'utf8') + '\n;globalThis.__s = () => switchTab("s
   out.kvCards = cards.filter(c => c.querySelector('.settings-kv')).length;
   out.blockCards = cards.filter(c => c.classList.contains('is-block')).length;
   out.kvRows = doc.querySelectorAll('[data-kv="k"]').length;
+
+  // AI 通道切换卡: 初始选中 minimax, 点击本地后发 PATCH 并翻转选中态
+  const optBtns = [...doc.querySelectorAll('.ai-provider-opt')];
+  out.providerLabels = optBtns.map(b => b.textContent);
+  out.providerInitial = {
+    active: optBtns.filter(b => b.classList.contains('active')).map(b => b.dataset.provider),
+    aria: optBtns.map(b => b.getAttribute('aria-checked')),
+    role: doc.querySelector('.ai-provider-group').getAttribute('role'),
+  };
+  const lm = doc.querySelector('.ai-provider-opt[data-provider="lmstudio"]');
+  lm.click();
+  await new Promise(r => setTimeout(r, 80));
+  out.providerAfter = {
+    active: optBtns.filter(b => b.classList.contains('active')).map(b => b.dataset.provider),
+    aria: optBtns.map(b => b.getAttribute('aria-checked')),
+    disabled: optBtns.map(b => b.disabled),
+  };
+  out.patches = patches;
   console.log(JSON.stringify(out));
   process.exit(0);
 })();
@@ -266,7 +293,7 @@ def test_live_all_settings_rendered(live):
 
 
 @pytest.mark.skipif(not jsdom_available, reason="需要 node 与 jsdom")
-@pytest.mark.parametrize("key", ["ai_model_version", "dinner_time", "grade", "school_dismiss_time"])
+@pytest.mark.parametrize("key", ["dinner_time", "grade", "school_dismiss_time"])
 def test_live_short_value_uses_input(live, key):
     s = live["short"][key]
     assert s["tag"] == "INPUT", f"{key} 应为单行 input"
@@ -287,12 +314,11 @@ def test_live_values_preserved(live):
     assert live["short"]["dinner_time"]["value"] == "18:30"
     assert live["short"]["school_dismiss_time"]["value"] == "16:30"
     assert live["short"]["grade"]["value"] == "3"
-    assert live["short"]["ai_model_version"]["value"] == "MiniMax-M3"
 
 
 @pytest.mark.skipif(not jsdom_available, reason="需要 node 与 jsdom")
 def test_live_labels_are_chinese(live):
-    assert live["labels"][0] == "AI 模型版本"
+    assert live["labels"][0] == "AI 解析通道"
     assert live["labels"][1] == "晚餐时间"
     assert live["labels"][2] == "年级"
     assert live["labels"][3] == "放学时间"
@@ -300,7 +326,25 @@ def test_live_labels_are_chinese(live):
 
 @pytest.mark.skipif(not jsdom_available, reason="需要 node 与 jsdom")
 def test_live_original_keys_kept(live):
+    assert live["keys"][0] == "ai_provider"
     assert live["keys"][3] == "school_dismiss_time"
+
+
+@pytest.mark.skipif(not jsdom_available, reason="需要 node 与 jsdom")
+def test_live_ai_provider_card_initial_state(live):
+    assert live["providerLabels"] == ["MiniMax M3.1-Flash（云端）", "LM Studio · nanbeige（本地）"]
+    assert live["providerInitial"]["active"] == ["minimax"]
+    assert live["providerInitial"]["aria"] == ["true", "false"]
+    # 旧的 ai_model_version 不再渲染成可编辑输入框 (避免误以为手改模型名可换模型)
+    assert "ai_model_version" not in live["keys"]
+
+
+@pytest.mark.skipif(not jsdom_available, reason="需要 node 与 jsdom")
+def test_live_ai_provider_click_switches_and_patches(live):
+    assert live["patches"] == [{"url": "/api/settings/ai_provider", "body": {"value": "lmstudio"}}]
+    assert live["providerAfter"]["active"] == ["lmstudio"]
+    assert live["providerAfter"]["aria"] == ["false", "true"]
+    assert live["providerAfter"]["disabled"] == [False, False]
 
 
 @pytest.mark.skipif(not jsdom_available, reason="需要 node 与 jsdom")

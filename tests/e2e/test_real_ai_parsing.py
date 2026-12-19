@@ -2,10 +2,11 @@
 
 ⚠️ 这不是 pytest 用例: 全文 0 个 `def test_`, pytest 收集到 0 条。
    直接手工跑: `python3 tests/e2e/test_real_ai_parsing.py`
-   会真打 MiniMax 并消耗额度, 故刻意不转成 pytest 自动执行。
+   会真打当前配置的 AI 通道 (AI_PROVIDER): 云端 minimax 消耗额度, 本地 lmstudio 不消耗,
+   故刻意不转成 pytest 自动执行。
    同理**不要**为了跑它把 python-dotenv 写进 requirements —— 本脚本已不依赖它。
 
-校验 P0 修复: prompts.py 改用 string.Template 后, 真打 MiniMax 必须不抛 KeyError.
+校验 P0 修复: prompts.py 改用 string.Template 后, 真打 AI 必须不抛 KeyError.
 
 覆盖:
 - NOTIFICATION_921 (中等长度)
@@ -49,9 +50,12 @@ import importlib
 import app.config as cfg_mod
 importlib.reload(cfg_mod)
 
-assert cfg_mod.MINIMAX_API_KEY, "MINIMAX_API_KEY 未配置, 测试无法继续"
+assert cfg_mod.ai_configured(), (
+    f"AI 通道未配置 (AI_PROVIDER={cfg_mod.AI_PROVIDER}): "
+    "云端需 MINIMAX_API_KEY, 本地需 LMSTUDIO_API_BASE / LMSTUDIO_MODEL, 测试无法继续"
+)
 
-from app.ai_client import call_minimax, parse_ai_response  # noqa: E402
+from app.ai_client import call_ai, parse_ai_response  # noqa: E402
 from tests.fixtures.real_notifications import (  # noqa: E402
     NOTIFICATION_921,
     NOTIFICATION_922,
@@ -77,9 +81,19 @@ def run_one(name: str, raw: str, *, expect: dict | None = None) -> dict:
     print(f"文本长度: {len(raw)} 字符")
     t0 = time.perf_counter()
     try:
-        result = call_minimax(raw)
+        result = call_ai(raw)
         elapsed = time.perf_counter() - t0
         print(f"AI 调用耗时: {elapsed:.2f}s")
+        if isinstance(result, dict) and result.get("ok") is False:
+            err = result.get("error") or {}
+            print(f"!! AI 返回结构化错误: {err.get('code')} - {err.get('message')}")
+            return {
+                "name": name,
+                "ok": False,
+                "elapsed": elapsed,
+                "error": f"{err.get('code')}: {err.get('message')}",
+            }
+        print(f"实际模型: {result.get('model')}")
         print(f"返回 content 前 200 字: {result['content'][:200]}")
         try:
             items = parse_ai_response(result["content"])
@@ -111,9 +125,10 @@ def run_one(name: str, raw: str, *, expect: dict | None = None) -> dict:
 
 
 def main():
-    print(f"超时配置: {cfg_mod.MINIMAX_TIMEOUT}s")
-    print(f"API base: {cfg_mod.MINIMAX_API_BASE}")
-    print(f"模型: {cfg_mod.MINIMAX_MODEL}")
+    print(f"AI 通道: {cfg_mod.active_provider()}")
+    print(f"超时配置: {cfg_mod.active_timeout()}s")
+    print(f"API base: {cfg_mod.active_api_base()}")
+    print(f"模型: {cfg_mod.active_model()}")
 
     results = []
 
@@ -147,7 +162,7 @@ def main():
 
     # 总结
     print("\n\n========== 总结 ==========")
-    print(f"超时配置: {cfg_mod.MINIMAX_TIMEOUT}s")
+    print(f"超时配置: {cfg_mod.active_timeout()}s")
     for r in results:
         flag = "✅" if r["ok"] else "❌"
         elapsed = r.get("elapsed", 0)

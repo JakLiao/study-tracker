@@ -150,7 +150,7 @@ def mock_ai_ok(monkeypatch):
             items = [it for it in items if it["due_date"] in (None, "2026-09-21")]
         return {"content": json.dumps(items, ensure_ascii=False), "model": "test-mock"}
 
-    monkeypatch.setattr(parse_mod, "call_minimax", fake_call)
+    monkeypatch.setattr(parse_mod, "call_ai", fake_call)
     return TestClient(main_mod.app)
 
 

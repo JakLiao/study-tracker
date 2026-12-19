@@ -1,15 +1,20 @@
-"""MiniMax API 调用 + JSON 健壮解析.
+"""AI 调用 (MiniMax 云端 / LM Studio 本地) + JSON 健壮解析.
 
 健壮性:
 - 处理 ```json ... ``` 围栏
 - 处理前后多余文字
 - 处理返回单个对象而非数组 (自动包成数组)
 - 处理字段缺失 / 类型不对 (尽力纠正, 不可纠正则抛 5002)
-- 处理超时 (call_minimax 内部 1 次重试, 重试用尽返结构化错误, 不抛 5xx)
+- 处理超时 (内部 1 次重试, 重试用尽返结构化错误, 不抛 5xx)
+- 处理思考模型: 只读 content, 忽略 reasoning_content; 正文里泄漏的 <think>...</think> 先剥掉
 
 绝不打印 API Key 内容.
 
-call_minimax 返回协议 (P1 返工: 2026-09-28):
+入口 call_ai(raw_text) 按 config.active_provider() 分发:
+- minimax  -> call_minimax  (云端 MiniMax; M3.1-Flash 强制 adaptive 思考 + effort=low, M3 关闭思考)
+- lmstudio -> call_lmstudio (本地 LM Studio, OpenAI 兼容, 不发 thinking, reasoning_effort=none)
+
+call_ai / call_minimax / call_lmstudio 返回协议 (P1 返工: 2026-09-28):
 - 成功: {"content": str, "model": str}  (向后兼容老测试 mock)
 - 失败 (结构化错误, 不抛异常):
     {
@@ -39,19 +44,151 @@ from .errors import AIFormatError, AITimeoutError
 logger = logging.getLogger("study.ai_client")
 
 
-# MiniMax 兼容 OpenAI ChatCompletion 协议 (国内站 v1)
+# MiniMax 旧版 ChatCompletion 端点 (base 写域名根时使用)
 # 参考: https://api.minimaxi.com/doc  -- 实际端点以 .env 为准
 DEFAULT_CHAT_ENDPOINT = "/v1/text/chatcompletion_v2"
 
+# OpenAI 兼容 Chat Completions 端点 (官方文档推荐 base: https://api.minimax.cn/v1)
+MINIMAX_OPENAI_CHAT_ENDPOINT = "/chat/completions"
+
+# LM Studio 的 OpenAI 兼容端点 (base 默认 http://127.0.0.1:1234/v1)
+LMSTUDIO_CHAT_ENDPOINT = "/chat/completions"
+
 
 def _endpoint_url() -> str:
-    base = config.MINIMAX_API_BASE.rstrip("/")
+    """MiniMax Chat Completions 地址.
+
+    支持两种 MINIMAX_API_BASE 写法:
+    - https://api.minimax.cn/v1  -> https://api.minimax.cn/v1/chat/completions (推荐)
+    - https://api.minimaxi.com   -> https://api.minimaxi.com/v1/text/chatcompletion_v2 (旧配置兼容)
+    """
+    base = config.MINIMAX_API_BASE.strip().rstrip("/")
+    if base.endswith(MINIMAX_OPENAI_CHAT_ENDPOINT) or base.endswith(DEFAULT_CHAT_ENDPOINT):
+        return base
+    if base.endswith("/v1"):
+        return f"{base}{MINIMAX_OPENAI_CHAT_ENDPOINT}"
     return f"{base}{DEFAULT_CHAT_ENDPOINT}"
+
+
+def _minimax_forced_thinking(model: str) -> bool:
+    """这些模型强制开启 adaptive 思考, 传 thinking=disabled 会被 API 拒绝 (400).
+
+    依据 https://platform.minimax.cn/docs/guides/text-generation:
+    MiniMax-M4 / M4-Highspeed / Internal-Model / M3.1-Flash 均不支持关闭思考;
+    MiniMax-M3 仍支持 disabled.
+    """
+    m = (model or "").strip().lower()
+    return (
+        m.startswith("minimax-m3.1")
+        or m.startswith("minimax-m4")
+        or m == "minimax-internal-model"
+    )
+
+
+def _lmstudio_endpoint_url() -> str:
+    """LM Studio 的 chat completions 地址.
+
+    LMSTUDIO_API_BASE 允许三种写法, 都归一到 /v1/chat/completions:
+    http://host:1234  /  http://host:1234/v1  /  http://host:1234/v1/chat/completions
+    """
+    base = config.LMSTUDIO_API_BASE.strip().rstrip("/")
+    if base.endswith(LMSTUDIO_CHAT_ENDPOINT):
+        return base
+    if not base.endswith("/v1"):
+        base = f"{base}/v1"
+    return f"{base}{LMSTUDIO_CHAT_ENDPOINT}"
 
 
 def _redact(s: str) -> str:
     """脱敏: 把看起来像 Key 的字符串替换掉."""
     return re.sub(r"[A-Za-z0-9_-]{20,}", "***REDACTED***", s)
+
+
+def call_ai(raw_text: str) -> dict:
+    """解析入口: 按当前配置的通道分发 (见模块 docstring).
+
+    通道选择只读 config, 不做自动回退 —— 本地没起来时让家长看到明确错误,
+    而不是悄悄改用云端 (那会把原文发给外部服务, 家长并不知情).
+    """
+    if config.active_provider() == "lmstudio":
+        return call_lmstudio(raw_text)
+    return call_minimax(raw_text)
+
+
+def _post_with_retry(url: str, headers: dict, payload: dict, timeout: int) -> tuple[Any, dict | None]:
+    """发请求, 网络/超时最多 1 次重试 (+2s 退避).
+
+    Returns:
+        (resp, None)      拿到 HTTP 响应 (无论状态码), 交给调用方判读
+        (None, err_dict)  重试用尽, err 是结构化错误
+    """
+    last_err_code: str | None = None
+    last_err_msg: str | None = None
+    resp = None
+    for attempt in range(2):  # 0=initial, 1=retry
+        try:
+            resp = requests.post(url, headers=headers, json=payload, timeout=timeout)
+            break  # 拿到 HTTP 响应 (无论状态码) 都退出重试循环
+        except requests.exceptions.Timeout:
+            last_err_code = "AI_TIMEOUT"
+            last_err_msg = f"AI 解析超时 ({timeout}s)"
+        except requests.exceptions.RequestException as e:
+            last_err_code = "AI_NETWORK"
+            last_err_msg = f"AI 请求失败: {type(e).__name__}"
+
+        if attempt == 0:
+            logger.warning(
+                "AI call attempt %d failed (%s): %s, retrying in 2s",
+                attempt + 1, last_err_code, last_err_msg,
+            )
+            _time.sleep(2)
+
+    if resp is None:
+        # 重试用尽
+        assert last_err_code is not None
+        return None, _err(last_err_code, last_err_msg or "AI 调用失败")
+    return resp, None
+
+
+def _content_from_response(resp: Any, fallback_model: str) -> tuple[dict | None, dict | None]:
+    """从 OpenAI 兼容响应里取出 content 与 model.
+
+    Returns:
+        ({"content": str, "model": str}, None)  成功
+        (None, err_dict)                        结构化错误
+    """
+    # ====== HTTP 状态码 ======
+    if resp.status_code != 200:
+        # 绝不打印响应体里的 Key (一般不会有, 但防御性处理)
+        snippet = _redact(resp.text[:300]) if resp.text else ""
+        return None, _err("AI_FORMAT", f"AI 返回 HTTP {resp.status_code}: {snippet}")
+
+    # ====== JSON 解码 ======
+    try:
+        data = resp.json()
+    except json.JSONDecodeError:
+        return None, _err("AI_FORMAT", "AI 返回非 JSON")
+
+    # ====== OpenAI 兼容格式: data["choices"][0]["message"]["content"] ======
+    try:
+        message = data["choices"][0]["message"]
+        content = message["content"]
+        model = data.get("model") or fallback_model
+    except (KeyError, IndexError, TypeError) as e:
+        return None, _err("AI_FORMAT", f"AI 返回结构异常: {type(e).__name__}")
+
+    if isinstance(content, list):
+        # OpenAI 多模态风格的分段 content: [{"type": "text", "text": "..."}, ...]
+        content = "".join(
+            part.get("text", "")
+            for part in content
+            if isinstance(part, dict) and isinstance(part.get("text"), str)
+        )
+
+    if not isinstance(content, str) or not content.strip():
+        return None, _err("AI_FORMAT", "AI 返回内容为空")
+
+    return {"content": content, "model": model}, None
 
 
 def call_minimax(raw_text: str) -> dict:
@@ -68,86 +205,101 @@ def call_minimax(raw_text: str) -> dict:
     - HTTP 非 200 / JSON 解码失败 / 字段缺失 / content 为空:
         返结构化错误 (code=AI_FORMAT)
     """
-    if not config.ai_configured():
+    # 只看 MiniMax 自己的 Key, 不走 config.ai_configured():
+    # 后者会随当前通道变化, 而本函数永远只发 MiniMax.
+    if not config.MINIMAX_API_KEY:
         return _err("AI_KEY_MISSING", "AI Key 未配置, 仅手动录入可用")
 
     from .prompts import build_messages  # 延迟导入, 便于测试时 monkeypatch
 
-    # 注意: M3 不支持 OpenAI 的 response_format={type:json_object} 协议 (实测会忽略且自动包 ```json 围栏),
-    # ai_client 的 _strip_fences 已能处理围栏, 这里不传 response_format 让模型自由输出, 靠客户端兜底解析.
-    #
-    # thinking: 本项目这一环节只是"把老师通知原文拆成结构化作业条目", 不需要多步推理,
-    # 而 M3 省略 thinking 时默认开启 adaptive thinking (会额外产出 reasoning_content, 更慢更贵,
-    # 且让模型有机会在正文里写出非 JSON 的铺垫). 这里显式关闭, 对应"最低思考深度".
-    # 注意: OpenAI 那套 reasoning_effort=low|medium|high 是 M3.1-Flash-Preview 等模型的能力,
-    # MiniMax-M3 的 Chat Completions 不认这个字段, 传了也不会降档, 别照搬.
-    payload = {
-        "model": config.MINIMAX_MODEL,
-        "messages": build_messages(raw_text),
-        "temperature": 0.2,
-        "thinking": {"type": "disabled"},
-    }
+    # 注意: M3 / M3.1 都不支持 OpenAI 的 response_format={type:json_object} 协议
+    # (实测会忽略且自动包 ```json 围栏), ai_client 的 _strip_fences 已能处理围栏,
+    # 这里不传 response_format 让模型自由输出, 靠客户端兜底解析.
+    model = config.MINIMAX_MODEL
+    messages = build_messages(raw_text)
+
+    if _minimax_forced_thinking(model):
+        # MiniMax-M3.1-Flash (及 M4 系列): 思考强制开启, 只能传 adaptive;
+        # 文档默认 effort=max, 结构化抽取不需要深度推理, 用 low 降耗时和 token.
+        # temperature 该模型不支持 (固定 1), 不传.
+        # 思考过程会出现在 reasoning_content 里, _content_from_response 只读 content.
+        payload = {
+            "model": model,
+            "messages": messages,
+            "thinking": {"type": "adaptive"},
+            "reasoning_effort": "low",
+        }
+    else:
+        # MiniMax-M3: 省略 thinking 时 Chat Completions 默认开启思考, 显式 disabled 关闭;
+        # temperature 0.2 保持抽取稳定 (M3 不支持 reasoning_effort 档位, 传了会被忽略).
+        payload = {
+            "model": model,
+            "messages": messages,
+            "temperature": 0.2,
+            "thinking": {"type": "disabled"},
+        }
 
     headers = {
         "Authorization": f"Bearer {config.MINIMAX_API_KEY}",
         "Content-Type": "application/json",
     }
 
-    # ====== 网络/超时: 1 次重试 (+2s 退避) ======
-    last_err_code: str | None = None
-    last_err_msg: str | None = None
-    resp = None
-    for attempt in range(2):  # 0=initial, 1=retry
-        try:
-            resp = requests.post(
-                _endpoint_url(),
-                headers=headers,
-                json=payload,
-                timeout=config.MINIMAX_TIMEOUT,
-            )
-            break  # 拿到 HTTP 响应 (无论状态码) 都退出重试循环
-        except requests.exceptions.Timeout:
-            last_err_code = "AI_TIMEOUT"
-            last_err_msg = f"AI 解析超时 ({config.MINIMAX_TIMEOUT}s)"
-        except requests.exceptions.RequestException as e:
-            last_err_code = "AI_NETWORK"
-            last_err_msg = f"AI 请求失败: {type(e).__name__}"
+    resp, err = _post_with_retry(_endpoint_url(), headers, payload, config.MINIMAX_TIMEOUT)
+    if err is not None:
+        return err
 
-        if attempt == 0:
-            logger.warning(
-                "AI call attempt %d failed (%s): %s, retrying in 2s",
-                attempt + 1, last_err_code, last_err_msg,
-            )
-            _time.sleep(2)
+    result, err = _content_from_response(resp, model)
+    if err is not None:
+        return err
+    return result  # type: ignore[return-value]
 
-    if resp is None:
-        # 重试用尽
-        assert last_err_code is not None
-        return _err(last_err_code, last_err_msg or "AI 调用失败")
 
-    # ====== HTTP 状态码 ======
-    if resp.status_code != 200:
-        # 绝不打印响应体里的 Key (一般不会有, 但防御性处理)
-        snippet = _redact(resp.text[:300]) if resp.text else ""
-        return _err("AI_FORMAT", f"AI 返回 HTTP {resp.status_code}: {snippet}")
+def call_lmstudio(raw_text: str) -> dict:
+    """调用本地 LM Studio (OpenAI 兼容) 解析通知原文.
 
-    # ====== JSON 解码 ======
-    try:
-        data = resp.json()
-    except json.JSONDecodeError:
-        return _err("AI_FORMAT", "AI 返回非 JSON")
+    与 MiniMax 通道的差异:
+    - 端点 /v1/chat/completions, 响应同样是 choices[0].message.content
+    - 不发 thinking: LM Studio / llama.cpp 不认这个字段
+    - 默认不需要鉴权, 只有配了 LMSTUDIO_API_KEY 才带 Authorization
+    - 思考模型 (如 nanbeige) 的推理过程在 reasoning_content 里, 只读 content
 
-    # ====== OpenAI 兼容格式: data["choices"][0]["message"]["content"] ======
-    try:
-        content = data["choices"][0]["message"]["content"]
-        model = data.get("model", config.MINIMAX_MODEL)
-    except (KeyError, IndexError, TypeError) as e:
-        return _err("AI_FORMAT", f"AI 返回结构异常: {type(e).__name__}")
+    返回协议与 call_minimax 完全一致 (成功 {"content", "model"} / 失败结构化错误).
+    """
+    if not config.LMSTUDIO_API_BASE or not config.LMSTUDIO_MODEL:
+        return _err(
+            "AI_KEY_MISSING",
+            "本地模型未配置 (LMSTUDIO_API_BASE / LMSTUDIO_MODEL), 仅手动录入可用",
+        )
 
-    if not content or not content.strip():
-        return _err("AI_FORMAT", "AI 返回内容为空")
+    from .prompts import build_messages  # 延迟导入, 便于测试时 monkeypatch
 
-    return {"content": content, "model": model}
+    payload = {
+        "model": config.LMSTUDIO_MODEL,
+        "messages": build_messages(raw_text),
+        "temperature": 0.2,
+        # 关掉思考模型的推理过程. 这是 LM Studio 的参数 (与 MiniMax 的 thinking 字段不同):
+        # 实测 nanbeige4.3-3b 在 9.21 真实样本上, 不关思考会花超过 180s 触发超时;
+        # 传 reasoning_effort="none" 后 reasoning_tokens=0, 约 10s 返回.
+        "reasoning_effort": "none",
+    }
+
+    headers = {"Content-Type": "application/json"}
+    if config.LMSTUDIO_API_KEY:
+        headers["Authorization"] = f"Bearer {config.LMSTUDIO_API_KEY}"
+
+    url = _lmstudio_endpoint_url()
+    resp, err = _post_with_retry(url, headers, payload, config.LMSTUDIO_TIMEOUT)
+    if err is not None:
+        if err["error"]["code"] == "AI_NETWORK":
+            # 本地服务连不上是最常见的一类故障, 把排查方向直接写进给家长看的文案.
+            # 只带地址不带任何凭据.
+            err["error"]["message"] += f"; 请确认 LM Studio 已启动并开启 Local Server ({url})"
+        return err
+
+    result, err = _content_from_response(resp, config.LMSTUDIO_MODEL)
+    if err is not None:
+        return err
+    return result  # type: ignore[return-value]
 
 
 def _err(code: str, message: str) -> dict:
@@ -167,12 +319,17 @@ def _err(code: str, message: str) -> dict:
 # 匹配 ```json ... ``` 或 ``` ... ``` 围栏
 _FENCE_RE = re.compile(r"```(?:json)?\s*\n?(.*?)\n?```", re.DOTALL | re.IGNORECASE)
 
+# 匹配思考模型泄漏到正文里的 <think>...</think> 段 (本地 nanbeige 等模型常见).
+# 推理内容本身不是 JSON, 留着会让"直接 parse"失败, 也会让正则抓到推理里的花括号.
+_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+
 # 匹配首个 [ ... ] 或 { ... } JSON 块
 _BRACKET_RE = re.compile(r"(\[[\s\S]*\]|\{[\s\S]*\})", re.DOTALL)
 
 
 def _strip_fences(text: str) -> str:
-    """去掉 ```json ... ``` 围栏 (如果存在)."""
+    """去掉 <think>...</think> 泄漏与 ```json ... ``` 围栏 (如果存在)."""
+    text = _THINK_RE.sub("", text).strip()
     m = _FENCE_RE.search(text)
     if m:
         return m.group(1).strip()

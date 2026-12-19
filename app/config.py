@@ -15,20 +15,87 @@ load_dotenv_if_exists(ROOT_DIR)
 
 
 # ====== AI 配置 ======
+# 解析走哪家: "minimax" (云端 MiniMax-M3.1-Flash) 或 "lmstudio" (本地 LM Studio, OpenAI 兼容 API).
+# AI_PROVIDER 只是首次启动 / 设置项缺失时的默认值; 设置页的切换写入 settings.ai_provider,
+# 启动时载入为运行时覆盖 (PROVIDER_OVERRIDE), 优先级高于这个环境变量.
+AI_PROVIDER: str = os.environ.get("AI_PROVIDER", "minimax").strip().lower()
+AI_PROVIDERS = ("minimax", "lmstudio")
+# 运行时覆盖: 设置页写入 / 启动时从 DB 读取; None 表示跟随环境变量 AI_PROVIDER.
+PROVIDER_OVERRIDE: str | None = None
+
 MINIMAX_API_KEY: str = os.environ.get("MINIMAX_API_KEY", "").strip()
-MINIMAX_API_BASE: str = os.environ.get("MINIMAX_API_BASE", "https://api.minimaxi.com").strip()
-# v1 固定一个模型, 不做切换. 已实测 MiniMax-M3 对当前账号可用.
-MINIMAX_MODEL: str = os.environ.get("MINIMAX_MODEL", "MiniMax-M3").strip()
+# OpenAI 兼容端点: base 写到 /v1 即可, 代码会拼 /chat/completions.
+# 旧配置写域名根 (https://api.minimaxi.com) 仍兼容老端点 /v1/text/chatcompletion_v2.
+MINIMAX_API_BASE: str = os.environ.get("MINIMAX_API_BASE", "https://api.minimax.cn/v1").strip()
+# MiniMax-M3.1-Flash 强制 adaptive 思考 (不接受 disabled), 详见 docs/guides/text-generation.
+MINIMAX_MODEL: str = os.environ.get("MINIMAX_MODEL", "MiniMax-M3.1-Flash").strip()
 # 默认 120s: 实测 9.22 三科合并样本解析约 58s, 60s 偏贴边 (上次只差 1.9s).
 # 家长可能一次性粘贴一周通知, 120s 留有余量.
 # 内部还有 1 次 +2s 退避重试, 最坏总耗时 120s + 2s + 120s = 242s.
 # 家长不会等 3 分钟, 但一周通知必须能跑通.
 MINIMAX_TIMEOUT: int = int(os.environ.get("MINIMAX_TIMEOUT", "120"))
 
+# ---- 本地模型: LM Studio (OpenAI 兼容 API) ----
+# LM Studio 默认在 1234 端口提供 /v1/chat/completions.
+# WSL2 里访问 Windows 宿主机上的 LM Studio 时, 127.0.0.1 不通, 要换成
+# host.docker.internal (或宿主机网关 IP).
+LMSTUDIO_API_BASE: str = os.environ.get("LMSTUDIO_API_BASE", "http://127.0.0.1:1234/v1").strip()
+# LM Studio 支持简写模糊匹配: "nanbeige" 会命中已加载的 nanbeige4.3-3b;
+# 完整 id 可在 GET {base}/models 里查到.
+LMSTUDIO_MODEL: str = os.environ.get("LMSTUDIO_MODEL", "nanbeige").strip()
+# 可选的 Bearer token. LM Studio 默认不校验鉴权, 留空即可 (不会发 Authorization 头).
+LMSTUDIO_API_KEY: str = os.environ.get("LMSTUDIO_API_KEY", "").strip()
+# 本地小模型在消费级显卡 / CPU 上可能比云端慢, 默认给足 180s; 内部仍有 1 次重试.
+LMSTUDIO_TIMEOUT: int = int(os.environ.get("LMSTUDIO_TIMEOUT", "180"))
+
+
+def env_provider() -> str:
+    """环境变量配置的默认通道 (非法值按 minimax)."""
+    return AI_PROVIDER if AI_PROVIDER in AI_PROVIDERS else "minimax"
+
+
+def set_provider_override(provider: str | None) -> None:
+    """设置运行时通道覆盖. None / 非法值表示回退环境变量."""
+    global PROVIDER_OVERRIDE
+    PROVIDER_OVERRIDE = provider if provider in AI_PROVIDERS else None
+
+
+def active_provider() -> str:
+    """当前生效的解析通道: 设置项覆盖 > 环境变量 AI_PROVIDER > minimax."""
+    if PROVIDER_OVERRIDE in AI_PROVIDERS:
+        return PROVIDER_OVERRIDE
+    return env_provider()
+
+
+def model_for_provider(provider: str) -> str:
+    """指定通道对应的模型名 (不依赖当前生效通道, 用于同步设置表)."""
+    return LMSTUDIO_MODEL if provider == "lmstudio" else MINIMAX_MODEL
+
 
 def ai_configured() -> bool:
-    """API Key 是否配置. 仅返回布尔, 绝不返回 Key 本身."""
+    """当前通道是否配置完整. 仅返回布尔, 绝不返回 Key 本身."""
+    if active_provider() == "lmstudio":
+        return bool(LMSTUDIO_API_BASE and LMSTUDIO_MODEL)
     return bool(MINIMAX_API_KEY)
+
+
+def active_model() -> str:
+    """当前通道使用的模型名 (健康检查 / 批次记录 / 启动日志共用)."""
+    return model_for_provider(active_provider())
+
+
+def active_api_base() -> str:
+    """当前通道的 API base (日志展示用, 不含任何凭据)."""
+    if active_provider() == "lmstudio":
+        return LMSTUDIO_API_BASE
+    return MINIMAX_API_BASE
+
+
+def active_timeout() -> int:
+    """当前通道的单次调用超时秒数."""
+    if active_provider() == "lmstudio":
+        return LMSTUDIO_TIMEOUT
+    return MINIMAX_TIMEOUT
 
 
 # ====== 服务监听 ======
