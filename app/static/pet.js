@@ -544,12 +544,19 @@ async function loadGemsPage() {
 
 function renderGemsPage(root) {
   const data = _gemData;
+  const categories = (Array.isArray(data.categories) && data.categories.length)
+    ? data.categories
+    : [{ value: 'other', label: '其他' }];
+  // 事由下拉复用全站自绘下拉 (.dd.sel): 与弹窗里的科目/来源等下拉同一套
+  // 浮层、键盘导航与移动端尺寸, 不再用原生 <select> (展开面板改不动样式)。
+  const categoryOptions = categories.map(c => [c.value, c.label]);
+  const defaultCategory = categories[0].value;
   root.innerHTML = `
     <div class="gem-page">
       <header class="gem-head">
         <div>
           <h2>学习宝石</h2>
-          <p class="muted">A+ 发 1 颗；课堂、测验、表扬可以一次发多颗。</p>
+          <p class="muted">A+ 发 1 颗；奖励事由可在设置页配置，一次可发多颗。</p>
         </div>
         <div class="gem-balance">
           ${_petImg(PET_ASSET + '/gems/gem.webp', '宝石', 'gem-ico')}
@@ -569,14 +576,10 @@ function renderGemsPage(root) {
             <button type="button" data-preset="5">5</button>
           </div>
         </div>
-        <label>事由
-          <select name="category">
-            <option value="classwork">课堂作业优秀</option>
-            <option value="quiz">测验优秀</option>
-            <option value="praise">老师表扬</option>
-            <option value="other">其他</option>
-          </select>
-        </label>
+        <div class="gem-field">
+          <span>事由</span>
+          ${selectHtml('gem-category', categoryOptions, defaultCategory, '选择事由', '事由')}
+        </div>
         <label>备注（可不填）
           <input name="note" maxlength="30" placeholder="例如：主动复习了错题">
         </label>
@@ -593,6 +596,7 @@ function renderGemsPage(root) {
       </div>
     </div>`;
 
+  if (typeof initSels === 'function') initSels(root);
   root.querySelectorAll('[data-preset]').forEach(btn => {
     btn.addEventListener('click', () => {
       root.querySelector('input[name="gems"]').value = btn.dataset.preset;
@@ -668,7 +672,7 @@ async function _submitGems(ev, root) {
   try {
     const r = await api('POST', '/kid/gems/bonus', {
       gems,
-      category: form.querySelector('select[name="category"]').value,
+      category: form.querySelector('#gem-category').value,
       note: form.querySelector('input[name="note"]').value.trim(),
       client_token: _gemToken,
     });

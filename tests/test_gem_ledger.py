@@ -1,6 +1,7 @@
 """宝石账本: A+ / 手动发放 / 撤销 / 幂等."""
 from __future__ import annotations
 
+import json
 from datetime import date, datetime
 
 
@@ -96,6 +97,78 @@ def test_manual_bonus_is_idempotent_by_client_token(app_client):
     assert body["balance"] == 3
     assert len(body["ledger"]) == 1
     assert body["ledger"][0]["note"] == "课堂作业优秀 · 主动复习"
+
+
+def test_manual_bonus_supports_piano_and_outdoor(app_client):
+    for token, category in (("tok-test-piano", "piano"), ("tok-test-outdoor", "outdoor")):
+        r = app_client.post("/api/kid/gems/bonus", json={
+            "gems": 2, "category": category, "client_token": token,
+        })
+        assert r.status_code == 200, r.text
+
+    body = _gems(app_client)
+    assert body["balance"] == 4
+    notes = [row["note"] for row in body["ledger"]]
+    assert "练琴" in notes
+    assert "户外锻炼" in notes
+
+
+def test_gem_categories_default_and_configurable(app_client):
+    """事由选项默认含练琴/户外锻炼, 设置页可改, 宝石页接口同步返回."""
+    body = _gems(app_client)
+    labels = [c["label"] for c in body["categories"]]
+    assert "练琴" in labels and "户外锻炼" in labels
+
+    custom = [
+        {"value": "read", "label": "阅读"},
+        {"value": "sport", "label": "跳绳"},
+    ]
+    r = app_client.patch("/api/settings/gem_reward_categories", json={
+        "value": json.dumps(custom, ensure_ascii=False),
+    })
+    assert r.status_code == 200, r.text
+
+    body = _gems(app_client)
+    assert body["categories"] == custom
+
+    # 顺序也是配置的一部分: 调换顺序后接口按新顺序返回
+    reordered = list(reversed(custom))
+    r = app_client.patch("/api/settings/gem_reward_categories", json={
+        "value": json.dumps(reordered, ensure_ascii=False),
+    })
+    assert r.status_code == 200, r.text
+    assert _gems(app_client)["categories"] == reordered
+    # 还原顺序, 方便后面断言
+    app_client.patch("/api/settings/gem_reward_categories", json={
+        "value": json.dumps(custom, ensure_ascii=False),
+    })
+
+    r = app_client.post("/api/kid/gems/bonus", json={
+        "gems": 2, "category": "read", "client_token": "tok-test-custom-1",
+    })
+    assert r.status_code == 200, r.text
+    assert _gems(app_client)["ledger"][0]["note"] == "阅读"
+
+    # 未匹配到的旧 category 兜底成「其他」
+    r = app_client.post("/api/kid/gems/bonus", json={
+        "gems": 1, "category": "piano", "client_token": "tok-test-custom-2",
+    })
+    assert r.status_code == 200, r.text
+    assert _gems(app_client)["ledger"][0]["note"] == "其他"
+
+
+def test_gem_categories_validation(app_client):
+    for bad in (
+        "",
+        "not json",
+        "[]",
+        json.dumps([{"value": "", "label": "空值"}]),
+        json.dumps([{"value": "a", "label": ""}]),
+        json.dumps([{"value": "a", "label": "重复"}, {"value": "a", "label": "另一个"}]),
+        json.dumps([{"value": "a", "label": "同名"}, {"value": "b", "label": "同名"}]),
+    ):
+        r = app_client.patch("/api/settings/gem_reward_categories", json={"value": bad})
+        assert r.status_code == 400, f"应拒绝非法配置: {bad!r}"
 
 
 def test_revert_status_removes_a_plus_gem(app_client):

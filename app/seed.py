@@ -21,6 +21,7 @@ def seed_settings() -> None:
         "school_dismiss_time": config.DEFAULT_SCHOOL_DISMISS,
         "dinner_time": config.DEFAULT_DINNER,
         "daily_load_limit": str(config.DEFAULT_DAILY_LOAD_MINUTES),
+        "gem_reward_categories": json.dumps(config.DEFAULT_GEM_REWARD_CATEGORIES, ensure_ascii=False),
         "ai_model_version": config.active_model(),
         # 首次写入时默认跟随环境变量 AI_PROVIDER; 之后以设置页写入的值为准
         "ai_provider": config.env_provider(),

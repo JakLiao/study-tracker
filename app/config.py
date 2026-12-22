@@ -161,6 +161,16 @@ DEFAULT_GRADE = "3"
 # M5 每日负荷上限 (分钟): 课表 + 未完成任务预估超过它就在周计划页标"超载"。
 # 通过 settings 的 daily_load_limit 覆盖, 家长可在设置页直接调。
 DEFAULT_DAILY_LOAD_MINUTES = 120
+# 宝石「事由」快捷选项: 家长可在设置页增删改, 存 settings.gem_reward_categories。
+# value 只作为选项标识; 账本 note 落的是 label 文本, 后续改名/删除不影响历史记录。
+DEFAULT_GEM_REWARD_CATEGORIES = [
+    {"value": "classwork", "label": "课堂作业优秀"},
+    {"value": "quiz", "label": "测验优秀"},
+    {"value": "praise", "label": "老师表扬"},
+    {"value": "piano", "label": "练琴"},
+    {"value": "outdoor", "label": "户外锻炼"},
+    {"value": "other", "label": "其他"},
+]
 
 SUBJECTS = ("语文", "数学", "英语")
 STATUSES = ("todo", "doing", "done", "skipped")

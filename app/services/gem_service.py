@@ -10,16 +10,20 @@ from ..errors import (
     AssignmentNotDoneError,
     GemEntryNotRevocableError,
 )
+from . import settings_service
 from .kid_service import _scope, _write_conn, local_today
 
-MANUAL_LABELS = {
-    "classwork": "课堂作业优秀",
-    "quiz": "测验优秀",
-    "praise": "老师表扬",
-    "other": "其他",
-}
+# 事由配置里找不到匹配项时的兜底文案 (历史记录/旧选项都落到这里)
+FALLBACK_CATEGORY_LABEL = "其他"
 LEDGER_LIMIT = 30
 AUDIT_LIMIT = 50
+
+
+def _category_label(category: str) -> str:
+    for item in settings_service.get_gem_reward_categories():
+        if item["value"] == category:
+            return item["label"]
+    return FALLBACK_CATEGORY_LABEL
 
 
 def lock_child(conn, family_id: int, child_id: int) -> None:
@@ -127,12 +131,14 @@ def _audit_rows(conn, family_id: int, child_id: int) -> list[dict[str, Any]]:
 def get_gems(target: date | None = None) -> dict[str, Any]:
     family_id, child_id = _scope(None, None)
     day = target or local_today()
+    categories = settings_service.get_gem_reward_categories()
     with get_conn() as conn:
         return {
             "balance": balance_of(conn, family_id, child_id),
             "today_earned": earned_on(conn, family_id, child_id, day),
             "ledger": _ledger_rows(conn, family_id, child_id),
             "audit": _audit_rows(conn, family_id, child_id),
+            "categories": categories,
         }
 
 
@@ -237,7 +243,7 @@ def grant_bonus(
 ) -> dict[str, Any]:
     fam, kid = _scope(family_id, child_id)
     amount = abs(int(gems))
-    label = MANUAL_LABELS.get(category, MANUAL_LABELS["other"])
+    label = _category_label(category)
     text = label + (f" · {note.strip()}" if note.strip() else "")
     with _write_conn(conn) as c:
         lock_child(c, fam, kid)

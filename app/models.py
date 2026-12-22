@@ -809,11 +809,17 @@ class GemAuditItem(BaseModel):
     created_at: datetime
 
 
+class GemRewardCategory(BaseModel):
+    value: str
+    label: str
+
+
 class KidGemsResponse(BaseModel):
     balance: int
     today_earned: int
     ledger: list[GemLedgerItem] = []
     audit: list[GemAuditItem] = []
+    categories: list[GemRewardCategory] = []
 
 
 class GemAwardRequest(BaseModel):
@@ -832,7 +838,9 @@ class GemGrantRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     gems: Annotated[int, Field(ge=1, le=20)]
-    category: Literal["classwork", "quiz", "praise", "other"] = "classwork"
+    # 事由选项由设置页配置 (settings.gem_reward_categories), 这里不再写死枚举;
+    # 未匹配到的值在 gem_service 里兜底成「其他」。
+    category: Annotated[str, Field(max_length=40)] = "classwork"
     note: Annotated[str, Field(max_length=30)] = ""
     client_token: Annotated[str, Field(min_length=8, max_length=64)]
 

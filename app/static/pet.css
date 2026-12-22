@@ -181,7 +181,23 @@
 }
 
 /* 家长端宝石页 */
-.gem-page { display: flex; flex-direction: column; gap: 14px; }
+.gem-page {
+  display: flex; flex-direction: column; gap: 14px;
+  /* 宝石页是奶油色卡片: 把下拉共享词汇用到的主题令牌在页面内换成同色系,
+     .dd-trigger / .dd-panel / .dd-option 自动跟着统一, 不另写一套样式。 */
+  --surface: #fff;
+  --surface-2: #fff8e8;
+  --border: #e0c795;
+  --text-1: #3a2c1d;
+  --text-2: #6b4a1c;
+  --text-3: #8a7964;
+  --accent: #e89b2f;
+  --accent-ink: #7a4b12;
+  --accent-soft: #fff0d2;
+  --radius-md: 10px;
+  --radius-sm: 8px;
+  --shadow-card: 0 2px 4px rgba(120, 84, 20, 0.06), 0 10px 24px rgba(120, 84, 20, 0.12);
+}
 .gem-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .gem-head h2 { margin: 0; font-size: 22px; }
 .gem-balance {
@@ -195,11 +211,18 @@
   border-radius: 16px; background: #fffdf7; border: 1px solid #efe3cc;
 }
 .gem-form__row { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
-.gem-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #6b4a1c; }
+.gem-form label, .gem-form .gem-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #6b4a1c; }
 .gem-form input, .gem-form select {
   padding: 8px 10px; border: 1px solid #e0c795; border-radius: 9px; background: #fff;
   font: inherit; color: #3a2c1d;
 }
+/* 事由下拉: 复用全站 .dd.sel, 尺寸/圆角/描边对齐同一张卡片里的输入框 */
+.gem-form .dd { width: 100%; }
+.gem-form .dd-trigger {
+  height: auto; min-height: 38px; padding: 8px 10px;
+  border-radius: 9px; font: inherit; color: #3a2c1d;
+}
+.gem-form .dd-panel { padding: 4px; }
 .gem-presets { display: flex; gap: 6px; }
 .gem-presets button, .gem-revoke {
   border: 1px solid #e0c795; border-radius: 8px; background: #fff8e8;
@@ -254,6 +277,16 @@
 .audit-row__flow { color: #8a7964; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .audit-row strong { color: #2f7a3a; font-variant-numeric: tabular-nums; }
 .audit-row.is-spend strong { color: #a33; }
+/* 窄屏: 宝石表单的输入框与事由下拉统一 44px 触控目标 / 16px 字号 */
+@media (max-width: 767px), (max-height: 500px) {
+  .gem-form input,
+  .gem-form .dd-trigger {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .gem-form .dd-trigger { padding: 10px 12px; }
+  .gem-page .dd-option { font-size: 16px; }
+}
 @media (max-width: 520px) {
   .gem-head { flex-direction: column; }
   .shop-head { flex-wrap: wrap; }

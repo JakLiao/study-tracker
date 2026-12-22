@@ -114,3 +114,42 @@ python3 -m pytest tests/test_chart_vendor.py -q
    `charts.js` 要拿到 `echarts` 全局；`app.js` 末尾的 `switchTab()` 在
    加载期就会触发 `loadReview()`，可能立刻建图，所以 `charts.js` 必须
    排在 `app.js` 之前。
+
+## SortableJS 1.15.7
+
+- 官网: https://sortablejs.github.io/Sortable/
+- 许可: MIT
+- 用途: 设置页「宝石奖励事项」的拖动排序（鼠标 + 触摸）。
+  之前手写 pointer 拖拽在移动 DOM 节点后会丢失 pointer capture，
+  一次只能挪一行；换成库后由它统一处理跨行拖动、触摸与自动滚动。
+- 引入位置: `app/static/app.js` 的 `_enableGemRowSort()`；
+  `index.html` 中排在 `app.js` 之前。
+
+### 文件
+
+| 文件 | 说明 |
+|---|---|
+| `sortable.min.js` | 库本体，无外部依赖 |
+
+- 版本: 1.15.7
+- 大小: 45,478 bytes
+- sha256: `bf4241bc73fef7f11c59a283a69fe8051cdd31c6d8ff5a2b9ba219e7831fcf76`
+
+### 升级步骤
+
+```bash
+cd app/static/vendor
+curl -sL -o sortable.min.js https://unpkg.com/sortablejs@<新版本>/Sortable.min.js
+node --check sortable.min.js
+sha256sum sortable.min.js
+```
+
+升级后跑 `python3 -m pytest tests/test_gem_categories_ui.py -q`。
+
+### 接入注意事项
+
+1. **页面不得引 CDN**（离线可用硬红线），只能用本地 `vendor/sortable.min.js`。
+2. **只从手柄拖**：配置 `handle: '.gem-cat-drag'`，否则行内输入框选字会被拖动打断。
+3. **列表顺序即保存顺序**：`sortable` 直接改 DOM 顺序，保存时按行读取，
+   后端 `gem_reward_categories` 存的就是有序 JSON 数组。
+4. **键盘兜底**：`_bindGemRowKeys()` 保留 ↑ / ↓ 调顺序，不依赖指针事件。

@@ -6065,6 +6065,7 @@ const SETTING_LABELS = {
   ai_provider: 'AI 解析通道',
   daily_load_limit: '每日负荷上限（分钟）',
   dinner_time: '晚餐时间',
+  gem_reward_categories: '宝石奖励事项',
   grade: '年级',
   school_dismiss_time: '放学时间',
   subject_baseline_minutes: '各科预估用时（分钟）',
@@ -6120,6 +6121,120 @@ function renderAiProviderCard(it) {
   return card;
 }
 
+// 奖励事项拖动排序: 交给开源 SortableJS (本地 vendor, MIT) 处理,
+// 指针/触摸/跨多行拖动/自动滚动都由库负责, 不再自己算指针位置。
+// 键盘仍保留 ↑ / ↓ 调顺序, 不依赖指针。
+function _enableGemRowSort(rows) {
+  if (typeof Sortable === 'undefined') return null;
+  return Sortable.create(rows, {
+    handle: '.gem-cat-drag',
+    draggable: '.gem-cat-row',
+    animation: 150,
+    forceFallback: true,
+    fallbackOnBody: true,
+    fallbackTolerance: 3,
+    ghostClass: 'is-ghost',
+    chosenClass: 'is-chosen',
+    dragClass: 'is-dragging',
+  });
+}
+
+function _bindGemRowKeys(row, handle, rows) {
+  handle.addEventListener('keydown', (ev) => {
+    if (ev.key === 'ArrowUp' && row.previousElementSibling) {
+      rows.insertBefore(row, row.previousElementSibling);
+      handle.focus();
+      ev.preventDefault();
+    } else if (ev.key === 'ArrowDown' && row.nextElementSibling) {
+      rows.insertBefore(row.nextElementSibling, row);
+      handle.focus();
+      ev.preventDefault();
+    }
+  });
+}
+
+// 设置页的宝石奖励事项: 家长只编辑名称, 内部 value 用 dataset 带着走;
+// 新增行在保存时自动生成标识。账本只存名称文本, 改名/删除不影响历史记录。
+// 顺序就是保存时的行顺序, 存成有序 JSON 数组, 宝石页下拉按同样顺序展示。
+function renderGemCategoriesCard(it) {
+  let list = [];
+  try {
+    const parsed = JSON.parse(it.value);
+    if (Array.isArray(parsed)) list = parsed;
+  } catch (e) { list = []; }
+
+  const card = el(`<div class="card setting-card is-block gem-cat-card">
+    <div class="setting-label">
+      <span class="setting-name">${escapeAttr(SETTING_LABELS.gem_reward_categories)}</span>
+      <code class="setting-key">gem_reward_categories</code>
+    </div>
+    <p class="muted gem-cat-hint">「宝石」页发放奖励时可选的「事由」，可增删改；按住左侧 ⠿ 上下拖动调整顺序，保存后立即生效。</p>
+  </div>`);
+  const rows = el('<div class="gem-cat-rows"></div>');
+
+  function addRow(value, label) {
+    const row = el('<div class="gem-cat-row"></div>');
+    row.dataset.value = value || '';
+    const handle = el('<button type="button" class="gem-cat-drag" aria-label="按住拖动排序" title="按住拖动排序">⠿</button>');
+    const input = el(`<input type="text" class="setting-input gem-cat-input" maxlength="20" placeholder="例如：练琴" value="${escapeAttr(label || '')}" />`);
+    const del = el('<button class="ghost kv-del" type="button">删</button>');
+    del.addEventListener('click', () => row.remove());
+    _bindGemRowKeys(row, handle, rows);
+    row.appendChild(handle);
+    row.appendChild(input);
+    row.appendChild(del);
+    rows.appendChild(row);
+  }
+  list.forEach(item => addRow(item && item.value, item && item.label));
+  if (!list.length) addRow('', '');
+  card.appendChild(rows);
+  _enableGemRowSort(rows);
+
+  const actions = el('<div class="gem-cat-actions"></div>');
+  const addBtn = el('<button class="ghost" type="button">+ 添加事项</button>');
+  addBtn.addEventListener('click', () => {
+    addRow('', '');
+    const inputs = rows.querySelectorAll('.gem-cat-input');
+    if (inputs.length) inputs[inputs.length - 1].focus();
+  });
+  const saveBtn = el('<button class="primary save-btn" type="button">保存</button>');
+  saveBtn.addEventListener('click', async () => {
+    const used = new Set();
+    const out = [];
+    for (const row of rows.querySelectorAll('.gem-cat-row')) {
+      const label = row.querySelector('.gem-cat-input').value.trim();
+      if (!label) continue;
+      if (out.some(x => x.label === label)) { toast('事项名称不能重复：' + label); return; }
+      let value = row.dataset.value || '';
+      if (!value) {
+        do {
+          value = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        } while (used.has(value));
+      }
+      used.add(value);
+      out.push({ value, label });
+    }
+    if (!out.length) { toast('至少保留一项奖励事项'); return; }
+    saveBtn.disabled = true;
+    try {
+      await api('PATCH', '/settings/gem_reward_categories', { value: JSON.stringify(out) });
+      // 新加的行把自动生成的 value 记回 dataset, 下次保存沿用同一个标识
+      const kept = [...rows.querySelectorAll('.gem-cat-row')]
+        .filter(r => r.querySelector('.gem-cat-input').value.trim());
+      kept.forEach((r, i) => { r.dataset.value = out[i].value; });
+      toast('已保存');
+    } catch (e) {
+      toast('保存失败: ' + e.message);
+    } finally {
+      saveBtn.disabled = false;
+    }
+  });
+  actions.appendChild(addBtn);
+  actions.appendChild(saveBtn);
+  card.appendChild(actions);
+  return card;
+}
+
 async function loadSettings() {
   const root = document.getElementById('settings-content');
   root.innerHTML = '<p class="muted">加载中…</p>';
@@ -6130,8 +6245,10 @@ async function loadSettings() {
     // 不再渲染成可编辑文本框, 避免家长误以为手改模型名就能换模型.
     const providerItem = r.items.find(it => it.key === 'ai_provider');
     if (providerItem) wrap.appendChild(renderAiProviderCard(providerItem));
+    const gemCatsItem = r.items.find(it => it.key === 'gem_reward_categories');
+    if (gemCatsItem) wrap.appendChild(renderGemCategoriesCard(gemCatsItem));
     r.items.forEach(it => {
-      if (it.key === 'ai_provider' || it.key === 'ai_model_version') return;
+      if (it.key === 'ai_provider' || it.key === 'ai_model_version' || it.key === 'gem_reward_categories') return;
       // 短值走紧凑的"标签 + 输入 + 保存"同一行布局(见 .setting-row);
       // JSON 字典内容多, 仍用整块的键值表。
       const card = el(`<div class="card setting-card">

@@ -189,6 +189,8 @@
 
   /* 阴影 */
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 8px rgba(0, 0, 0, 0.04);
+  /* 下拉浮层专用投影: 比卡片浮得更高, 打开时才像"悬"在页面之上 */
+  --shadow-dd: 0 8px 24px rgba(60, 45, 20, 0.12);
 
   /* 字号 (规范 §3.1 层级 + 既有旧变量, 两套并存) */
   --fs-hero: 34px;          /* 家长端完成率大数字 */
@@ -1969,29 +1971,43 @@ button.primary.modal-danger:hover:not(:disabled) {
 .dd-panel {
   position: absolute;
   z-index: 30;
-  top: calc(100% + 4px);
+  top: calc(100% + 6px);
   left: 0;
   right: 0;
   padding: var(--space-1);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-card), var(--shadow-dd);
+  animation: dd-panel-in 0.14s ease-out;
+}
+@keyframes dd-panel-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dd-panel { animation: none; }
 }
 .dd-panel[hidden] { display: none; }
 /* 浮层贴着视口底边放不下时向上翻 —— 默认在触发键下方, 靠底时会跑出屏幕。 */
 .dd.is-up .dd-panel {
   top: auto;
-  bottom: calc(100% + 4px);
+  bottom: calc(100% + 6px);
+  animation-name: dd-panel-in-up;
+}
+@keyframes dd-panel-in-up {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 /* 候选项容器。滚动条也要用主题色 —— 系统默认的灰条在这个配色里
    像贴错了别的应用。 */
 .dd-list {
   display: block;
-  max-height: 220px;
+  max-height: 240px;
   margin: 0;
   padding: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   list-style: none;
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
@@ -2006,10 +2022,12 @@ button.primary.modal-danger:hover:not(:disabled) {
 .dd-option {
   display: block;
   width: 100%;
+  min-height: 36px;
   padding: var(--space-2) var(--space-3);
   text-align: left;
   font-family: inherit;
   font-size: var(--fs-body-s);
+  line-height: 1.4;
   color: var(--text-1);
   background: none;
   border: none;
@@ -2018,8 +2036,13 @@ button.primary.modal-danger:hover:not(:disabled) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: background 0.12s;
 }
 .dd-option:hover { background: var(--surface-2); }
+.dd-option:focus-visible {
+  outline: none;
+  background: var(--surface-2);
+}
 /* 键盘高亮: 主色柔光底 + 左侧一条主色条 —— 比纯灰底更容易看出"光标在哪"。 */
 .dd-option.is-active {
   background: var(--accent-soft);
@@ -2035,7 +2058,7 @@ button.primary.modal-danger:hover:not(:disabled) {
   content: "✓";
   float: right;
   margin-left: var(--space-2);
-  color: var(--accent-ink);
+  color: var(--text-1);
 }
 /* 无候选时的提示: 弱一级, 说明"可以直接输入"而不是阻断。 */
 .dd-empty {
@@ -2052,7 +2075,7 @@ button.primary.modal-danger:hover:not(:disabled) {
   justify-content: space-between;
   gap: var(--space-2);
   width: 100%;
-  height: 34px;
+  height: 36px;
   padding: 0 var(--space-2) 0 var(--space-3);
   text-align: left;
   font-family: inherit;
@@ -2062,14 +2085,21 @@ button.primary.modal-danger:hover:not(:disabled) {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
 }
 .dd-trigger:hover { background: var(--surface-2); }
+.dd-trigger:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
 .dd.is-open .dd-trigger {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
 /* 触发键上的当前值。空状态不是错误, 用弱色说明"还没选", 不做成红色警告。 */
 .dd-value {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2089,6 +2119,7 @@ button.primary.modal-danger:hover:not(:disabled) {
 .dd.is-open .dd-caret { transform: rotate(225deg) translateY(-2px); }
 /* 定值列表下拉 (.sel): 与同一行的输入框同宽同高。 */
 .form-grid .sel { width: 100%; min-width: 0; }
+.form-grid .dd-trigger { height: 34px; min-height: 34px; }
 .quick-row > .sel { flex: 1 1 140px; min-width: 0; }
 
 /* ===== 弹窗表单里的自绘下拉 (作业类型 · 2026-10-02) =====
@@ -2219,6 +2250,32 @@ button.primary.modal-danger:hover:not(:disabled) {
   flex: none;
   font-size: var(--fs-caption);
   white-space: nowrap;
+}
+
+/* 窄屏下拉: 与同屏输入框一致的 44px 触控目标 + 16px 字号 (iOS 聚焦不放大),
+   选项行同步加高、面板可滚区域放宽, 手指点选更稳。
+   放在 .combo / .picker 定义之后: 同特异度规则靠源码顺序覆盖桌面 34px。 */
+@media (max-width: 767px), (max-height: 500px) {
+  .dd-trigger,
+  .combo .combo-input,
+  .picker-create-input {
+    height: auto;
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .form-grid .dd-trigger,
+  .form-grid .combo .combo-input {
+    height: auto;
+    min-height: 44px;
+  }
+  .dd-option {
+    min-height: 44px;
+    padding: 10px var(--space-3);
+    font-size: 15px;
+  }
+  .dd-list { max-height: min(60vh, 320px); }
+  .dd-panel { padding: 6px; }
+  .picker .dd-panel { min-width: 0; }
 }
 
 /* 窄屏下标签列不能占 76px, 否则控件被压得没法用 */
@@ -2519,6 +2576,56 @@ button.primary.modal-danger:hover:not(:disabled) {
   .setting-label { min-width: 100%; }
   .setting-row { flex: 1 1 100%; }
 }
+
+/* 宝石奖励事项 (设置页): 一行一个名称, 宽度跟随卡片, 窄屏不横向溢出。 */
+.gem-cat-hint {
+  margin: 2px 0 var(--space-2);
+  font-size: var(--fs-caption-sm);
+}
+.gem-cat-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+}
+.gem-cat-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.gem-cat-row.is-ghost { opacity: 0.35; }
+.gem-cat-row.is-chosen { background: var(--surface-2); border-radius: var(--radius-md); }
+.gem-cat-row.is-dragging { cursor: grabbing; }
+.gem-cat-drag {
+  flex: none;
+  width: 32px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text-3);
+  font-size: 16px;
+  line-height: 1;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.gem-cat-drag:active { cursor: grabbing; }
+.gem-cat-drag:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--warn-soft);
+}
+.gem-cat-row .gem-cat-input { flex: 1 1 auto; min-width: 0; }
+.gem-cat-row .kv-del { flex: none; min-height: 34px; }
+.gem-cat-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.gem-cat-actions .save-btn { margin-left: auto; }
 
 /* ===== 18c. 快速添加 / 项目管理 (M1 统一任务池) =====
    录入页顶部的「快速添加」块: 常做的培训/习惯任务不该每次都走 AI 解析。

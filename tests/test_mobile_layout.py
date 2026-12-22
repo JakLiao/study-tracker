@@ -231,6 +231,18 @@ def test_save_button_is_covered(styles):
     assert ".setting-card .save-btn" in block, "写成 .save-btn 会被基础规则压回去"
 
 
+def test_dropdowns_are_touch_friendly_on_phone(styles):
+    """自绘下拉在窄屏同样要 44px 触控目标与 16px 字号 (防 iOS 聚焦放大)。"""
+    block = _phone_block(styles, ".picker-create-input {\n    height: auto;")
+    for sel in (".dd-trigger", ".dd-option", ".combo .combo-input"):
+        assert sel in block, f"窄屏下拉规则漏了 {sel}"
+    assert re.search(r"\.dd-trigger[^{]*\{[^}]*min-height:\s*44px", block), \
+        "窄屏下拉触发键应抬到 44px"
+    assert re.search(r"\.dd-option\s*\{[^}]*min-height:\s*44px", block), \
+        "窄屏下拉选项行应抬到 44px"
+    assert "font-size: 16px" in block, "窄屏下拉字号应为 16px"
+
+
 def test_checkbox_is_not_stretched(styles):
     """原生 checkbox 撑到 44px 高会被画成怪方块, 单独给 24px。"""
     block = _phone_block(styles, ".setting-card .save-btn { min-height: 44px; }")

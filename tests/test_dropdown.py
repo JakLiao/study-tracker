@@ -85,6 +85,14 @@ def test_app_js_has_no_native_select(app_js):
     assert "<select" not in code, "app.js 里还有原生 <select> 模板"
 
 
+def test_pet_js_has_no_native_select():
+    """宝石页 (pet.js) 的事由下拉也必须走共享自绘下拉, 不能再有原生 <select>。"""
+    code = _code((STATIC / "pet.js").read_text(encoding="utf-8"))
+    assert "<select" not in code, "pet.js 里还有原生 <select>"
+    assert "selectHtml(" in code, "宝石页事由下拉应复用 selectHtml"
+    assert "initSels(" in code, "宝石页渲染后应调用 initSels 绑定下拉"
+
+
 def test_select_helper_exists(app_js):
     """定值列表下拉的构造函数必须在。"""
     assert "function selectHtml(" in app_js, "缺少 selectHtml (定值列表下拉)"

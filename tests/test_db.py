@@ -40,6 +40,7 @@ def test_seed_writes_defaults(isolated_db):
         "school_dismiss_time",
         "dinner_time",
         "daily_load_limit",
+        "gem_reward_categories",
         "ai_model_version",
         "ai_provider",
     ):
@@ -54,4 +55,4 @@ def test_seed_is_idempotent(isolated_db):
     seed_settings()
     with psycopg.connect(isolated_db, row_factory=tuple_row) as conn:
         count = conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0]
-    assert count == 8
+    assert count == 9

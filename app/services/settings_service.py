@@ -17,6 +17,7 @@ ALLOWED_KEYS = frozenset({
     "school_dismiss_time",
     "dinner_time",
     "daily_load_limit",
+    "gem_reward_categories",
     "ai_model_version",
     "ai_provider",
 })
@@ -81,6 +82,38 @@ def update_setting(key: str, raw_value: str) -> dict:
             raise BadSettingValueError(
                 f"ai_provider 只能是 {' / '.join(config.AI_PROVIDERS)}, 当前是 {value!r}"
             )
+    if key == "gem_reward_categories":
+        # 宝石事由: 非空数组, 每项 {value, label}; value 仅作选项标识, label 落账本。
+        try:
+            data = json.loads(value)
+        except json.JSONDecodeError as e:
+            raise BadSettingValueError(f"{key} JSON 解析失败: {e.msg}") from None
+        if not isinstance(data, list) or not data:
+            raise BadSettingValueError("gem_reward_categories 必须是非空数组")
+        if len(data) > 30:
+            raise BadSettingValueError("gem_reward_categories 最多 30 项")
+        clean: list[dict[str, str]] = []
+        seen_values: set[str] = set()
+        seen_labels: set[str] = set()
+        for idx, item in enumerate(data, 1):
+            if not isinstance(item, dict):
+                raise BadSettingValueError(f"gem_reward_categories 第 {idx} 项必须是对象")
+            item_value = str(item.get("value") or "").strip()
+            item_label = str(item.get("label") or "").strip()
+            if not item_value or not item_label:
+                raise BadSettingValueError(f"gem_reward_categories 第 {idx} 项缺少 value 或 label")
+            if len(item_value) > 40:
+                raise BadSettingValueError(f"gem_reward_categories 第 {idx} 项 value 超过 40 字符")
+            if len(item_label) > 20:
+                raise BadSettingValueError(f"gem_reward_categories 第 {idx} 项名称超过 20 字")
+            if item_value in seen_values:
+                raise BadSettingValueError(f"gem_reward_categories 的 value 重复: {item_value!r}")
+            if item_label in seen_labels:
+                raise BadSettingValueError(f"gem_reward_categories 的名称重复: {item_label!r}")
+            seen_values.add(item_value)
+            seen_labels.add(item_label)
+            clean.append({"value": item_value, "label": item_label})
+        value = json.dumps(clean, ensure_ascii=False)
     now = datetime.now(timezone.utc)
     with get_conn() as conn:
         conn.execute("BEGIN")
@@ -144,3 +177,25 @@ def get_task_type_baseline() -> dict[str, int]:
         return {k: int(v) for k, v in data.items()}
     except (json.JSONDecodeError, ValueError, TypeError):
         return dict(config.DEFAULT_TASK_TYPE_BASELINE)
+
+
+def get_gem_reward_categories() -> list[dict[str, str]]:
+    """宝石发放事由列表; 缺失/损坏时回退默认值, 保证下拉永远有可选项."""
+    raw = get_setting("gem_reward_categories")
+    if raw:
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            data = None
+        if isinstance(data, list):
+            out: list[dict[str, str]] = []
+            for item in data:
+                if not isinstance(item, dict):
+                    continue
+                item_value = str(item.get("value") or "").strip()
+                item_label = str(item.get("label") or "").strip()
+                if item_value and item_label:
+                    out.append({"value": item_value, "label": item_label})
+            if out:
+                return out
+    return [dict(x) for x in config.DEFAULT_GEM_REWARD_CATEGORIES]
