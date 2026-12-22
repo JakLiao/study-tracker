@@ -227,11 +227,23 @@ w.eval(fs.readFileSync(appJsPath, 'utf8') +
   const labelAfterPick = root.querySelector('.dd-value').textContent.trim();
   const panelClosed = root.querySelector('.dd-panel').hidden;
   const form = doc.querySelector('#gem-form');
+  const submitBtn = form.querySelector('button[type="submit"]');
+  const submitIcon = submitBtn.querySelector('img.gem-ico');
+  const submitText = submitBtn.textContent.trim();
   form.dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+  const modal = doc.getElementById('modal');
+  const confirmShown = !modal.classList.contains('hidden');
+  const confirmTitle = doc.getElementById('modal-title').textContent;
+  const confirmLead = doc.querySelector('#modal-content .confirm-lead')?.textContent || '';
+  const confirmOkText = doc.getElementById('modal-ok').textContent;
+  const postsBeforeConfirm = posts.length;
+  doc.getElementById('modal-ok').onclick();
   await new Promise(r => setTimeout(r, 150));
   console.log(JSON.stringify({
     hiddenBefore, labelBefore, optionLabels, opened,
     hiddenAfterPick, labelAfterPick, panelClosed, posts,
+    submitIcon: !!submitIcon, submitText,
+    confirmShown, confirmTitle, confirmLead, confirmOkText, postsBeforeConfirm,
   }));
   process.exit(0);
 })();
@@ -272,6 +284,13 @@ def test_live_gem_pick_updates_value_and_submits(gem_live):
     assert gem_live["hiddenAfterPick"] == "piano"
     assert gem_live["labelAfterPick"] == "练琴"
     assert gem_live["panelClosed"] is True
+    assert gem_live["submitIcon"] is True
+    assert gem_live["submitText"] == "发宝石"
+    assert gem_live["confirmShown"] is True
+    assert gem_live["confirmTitle"] == "确认发放宝石"
+    assert "1" in gem_live["confirmLead"] and "宝石" in gem_live["confirmLead"]
+    assert gem_live["confirmOkText"] == "确认发放"
+    assert gem_live["postsBeforeConfirm"] == 0
     assert len(gem_live["posts"]) == 1
     assert gem_live["posts"][0]["category"] == "piano"
     assert gem_live["posts"][0]["gems"] == 1

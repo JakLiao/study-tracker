@@ -10,6 +10,9 @@
   font-weight: 700; font-size: 13px; white-space: nowrap;
 }
 .gem-ico { width: 18px; height: 18px; object-fit: contain; }
+/* 家长端宝石页余额与孩子端灵宠页钱包里的宝石图标放大, 原图自带透明边距, 18px 下宝石本体过小。 */
+.gem-pill .gem-ico,
+.gem-balance .gem-ico { width: 24px; height: 24px; }
 .pet-switch { display: flex; gap: 6px; padding: 4px; border-radius: 12px; background: #f3ead9; }
 .pet-switch button {
   flex: 1; border: 0; border-radius: 9px; padding: 9px 10px; background: transparent;
@@ -223,6 +226,11 @@
   border-radius: 9px; font: inherit; color: #3a2c1d;
 }
 .gem-form .dd-panel { padding: 4px; }
+.gem-form .gem-grant-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 12px 18px; font-size: 17px;
+}
+.gem-grant-btn .gem-ico { width: 24px; height: 24px; }
 .gem-presets { display: flex; gap: 6px; }
 .gem-presets button, .gem-revoke {
   border: 1px solid #e0c795; border-radius: 8px; background: #fff8e8;

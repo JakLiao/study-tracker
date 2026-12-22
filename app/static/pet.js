@@ -583,7 +583,7 @@ function renderGemsPage(root) {
         <label>备注（可不填）
           <input name="note" maxlength="30" placeholder="例如：主动复习了错题">
         </label>
-        <button type="submit" class="primary">发宝石</button>
+        <button type="submit" class="primary gem-grant-btn">${_petImg(PET_ASSET + '/gems/gem.webp', '', 'gem-ico')}<span>发宝石</span></button>
       </form>
       <div class="gem-ledger">
         <h3>最近记录</h3>
@@ -667,13 +667,26 @@ async function _submitGems(ev, root) {
     toast('一次发 1~20 颗');
     return;
   }
+  const category = form.querySelector('#gem-category').value;
+  const note = form.querySelector('input[name="note"]').value.trim();
+  const cat = ((_gemData && _gemData.categories) || []).find(c => c.value === category);
+  const ok = await confirmDialog({
+    title: '确认发放宝石',
+    iconHtml: `<img class="confirm-gem" src="${PET_ASSET}/gems/gem.webp" alt="">`,
+    leadHtml: `确认发放 <b class="confirm-strong">${gems}</b> 颗宝石给孩子？`,
+    subject: cat ? cat.label : category,
+    target: note || '（无备注）',
+    note: '发放后立即计入余额，并记入审计日志。',
+    okText: '确认发放',
+  });
+  if (!ok) return;
   if (!_gemToken) _gemToken = _newGemToken();
   btn.disabled = true;
   try {
     const r = await api('POST', '/kid/gems/bonus', {
       gems,
-      category: form.querySelector('#gem-category').value,
-      note: form.querySelector('input[name="note"]').value.trim(),
+      category,
+      note,
       client_token: _gemToken,
     });
     _gemToken = null;
