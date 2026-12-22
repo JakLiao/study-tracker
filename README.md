@@ -219,6 +219,12 @@ bash service.sh start --host 0.0.0.0 --port 8876
 # 另一台设备访问 http://<本机IP>:8876/
 ```
 
+WSL2 下 Windows 侧需要一条端口转发（`0.0.0.0:8876 → <WSL IP>:8876`）。WSL 每次重启后内部 IP 可能变化，因此配了自动刷新：
+
+- WSL 启动钩子：`/etc/wsl.conf` 的 `[boot] command` 调用 `/usr/local/bin/study-tracker-portproxy-refresh.sh`（项目内留档：[scripts/study-tracker-portproxy-refresh.sh](scripts/study-tracker-portproxy-refresh.sh)）
+- 钩子按需触发 Windows 计划任务 `StudyTracker Portproxy Refresh`（最高权限），执行 `C:\Scripts\study-tracker-portproxy-refresh.ps1`，按当前 WSL IP 重建 portproxy 并确保防火墙规则 `study-tracker 8876 (WSL)` 已启用
+- 刷新日志：`%USERPROFILE%\study-tracker-portproxy-refresh.log`
+
 > ⚠️ 服务**没有任何鉴权**，改 `0.0.0.0` 等于把数据开放给同网段。仅在可信网络（如家里 WiFi）这么做，且不要暴露到公网。
 >
 > 另：WSL2 下若 shell 里有 `HTTPS_PROXY`，Python `requests` 会把 `127.0.0.1` 的请求也发给代理并收到 502。访问本机服务需设 `NO_PROXY=127.0.0.1,localhost`（`service.sh` 已内置）。
