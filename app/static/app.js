@@ -2436,11 +2436,19 @@ document.getElementById('btn-clear-raw').addEventListener('click', () => {
   rawTextarea.focus();
 });
 
+let _parsing = false;
+
 async function parseRaw() {
+  if (_parsing) return;
   const raw = rawTextarea.value;
   const status = document.getElementById('parse-status');
   const result = document.getElementById('parse-result');
+  const parseBtn = document.getElementById('btn-parse');
   if (!raw.trim()) { status.textContent = '请粘贴内容'; return; }
+
+  _parsing = true;
+  parseBtn.disabled = true;
+  parseBtn.setAttribute('aria-busy', 'true');
 
   // 立即显示 spinner 加载态 (后端 timeout=120s + 1 次 +2s 重试 = 最坏 242s)
   status.innerHTML = '<span class="spinner" aria-hidden="true"></span>AI 解析中, 最长可能需 2 分钟';
@@ -2497,6 +2505,10 @@ async function parseRaw() {
     }
     status.textContent = '失败';
     result.innerHTML = `<div class="error-banner">解析失败: ${e.message}</div>`;
+  } finally {
+    _parsing = false;
+    parseBtn.disabled = false;
+    parseBtn.removeAttribute('aria-busy');
   }
 }
 
