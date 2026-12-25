@@ -1,0 +1,78 @@
+"""宝石活动: 配置校验 / 保存 / 列表 / 删除."""
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+
+def _today() -> date:
+    return date.today()
+
+
+def _prizes(total: int = 100, count: int = 2) -> list[dict]:
+    """count 个奖品, 概率均分到 total."""
+    base = total // count
+    out = []
+    for i in range(count):
+        out.append({
+            "key": f"p{i+1}",
+            "label": f"{i+1} 颗宝石",
+            "gems": i + 1,
+            "probability": base if i < count - 1 else total - base * (count - 1),
+        })
+    return out
+
+
+def _payload(**over) -> dict:
+    body = {
+        "title": "幸运转盘",
+        "start_date": _today().isoformat(),
+        "end_date": (_today() + timedelta(days=7)).isoformat(),
+        "daily_limit": 3,
+        "total_limit": 10,
+        "prizes": _prizes(),
+    }
+    body.update(over)
+    return body
+
+
+def test_save_activity_creates_draft(app_client):
+    r = app_client.post("/api/kid/activities/admin", json=_payload())
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "draft"
+    assert r.json()["id"] > 0
+
+
+def test_save_activity_rejects_probability_not_100(app_client):
+    r = app_client.post("/api/kid/activities/admin", json=_payload(prizes=_prizes(total=90)))
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4036"
+    assert "100" in r.json()["error"]["message"]
+
+
+def test_save_activity_rejects_too_few_prizes(app_client):
+    r = app_client.post("/api/kid/activities/admin", json=_payload(prizes=_prizes(count=1)))
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4036"
+
+
+def test_save_activity_rejects_reversed_dates(app_client):
+    r = app_client.post(
+        "/api/kid/activities/admin",
+        json=_payload(
+            start_date=(_today() + timedelta(days=7)).isoformat(),
+            end_date=_today().isoformat(),
+        ),
+    )
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4036"
+
+
+def test_list_activities_returns_saved_item(app_client):
+    app_client.post("/api/kid/activities/admin", json=_payload())
+    r = app_client.get("/api/kid/activities/admin")
+    assert r.status_code == 200, r.text
+    items = r.json()["items"]
+    assert len(items) == 1
+    assert items[0]["title"] == "幸运转盘"
+    assert items[0]["state"] == "draft"
+    assert items[0]["prizes"][0]["key"] == "p1"

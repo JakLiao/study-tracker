@@ -907,3 +907,53 @@ class ShopBuyResponse(BaseModel):
     gem_balance: int
     items: list[ShopItem] = []
     pet: KidPetResponse | None = None
+
+
+class ActivityPrize(BaseModel):
+    key: Annotated[str, Field(min_length=1, max_length=24)]
+    label: Annotated[str, Field(min_length=1, max_length=12)]
+    gems: Annotated[int, Field(ge=0, le=999)]
+    probability: Annotated[int, Field(ge=0, le=100)]
+
+
+class ActivityInfo(BaseModel):
+    id: int
+    title: str
+    status: Literal["draft", "published", "archived"]
+    state: Literal["draft", "running", "ended", "archived"]
+    start_date: date
+    end_date: date
+    daily_limit: int
+    total_limit: int
+    prizes: list[ActivityPrize] = []
+    days_left: int = 0
+    used_today: int = 0
+    used_total: int = 0
+    remaining_today: int = 0
+    remaining_total: int = 0
+    spin_count: int = 0
+    won_gems: int = 0
+    published_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ActivitySaveRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: int | None = None
+    title: Annotated[str, Field(min_length=1, max_length=20)]
+    start_date: date
+    end_date: date
+    daily_limit: Annotated[int, Field(ge=1, le=100)]
+    total_limit: Annotated[int, Field(ge=1, le=1000)]
+    prizes: list[ActivityPrize]
+
+
+class ActivitySaveResponse(BaseModel):
+    id: int
+    status: str
+
+
+class ActivityListResponse(BaseModel):
+    items: list[ActivityInfo] = []

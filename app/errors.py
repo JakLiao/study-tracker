@@ -206,6 +206,26 @@ class PetNotMaxedError(AppError):
     default_message = "灵狐未臻九尾，尚不可重育"
 
 
+class ActivityNotFoundError(AppError):
+    code = "4033"
+    default_message = "活动不存在"
+
+
+class ActivityNotRunningError(AppError):
+    code = "4034"
+    default_message = "活动不在进行中"
+
+
+class ActivityQuotaExhaustedError(AppError):
+    code = "4035"
+    default_message = "抽奖次数已经用完啦"
+
+
+class ActivityConfigInvalidError(AppError):
+    code = "4036"
+    default_message = "活动配置不合法"
+
+
 # ====== 5xxx 服务端异常 ======
 class AITimeoutError(AppError):
     code = "5001"
