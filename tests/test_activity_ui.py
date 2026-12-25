@@ -390,28 +390,30 @@ w.eval(fs.readFileSync(jsPath, 'utf8')
   + '\n;globalThis.__setActKid = (v) => { _actKid = v; };');
 const box = w.document.getElementById('box');
 const out = {};
-w.__setActKid({ activity: null });
-w.renderActivityKid(box);
-out.empty = box.innerHTML.includes('还没有进行中的活动');
-out.emptyHasWheel = box.innerHTML.includes('act-wheel');
-w.__setActKid({ activity: {
+const act = (over) => Object.assign({
   id: 1, title: '幸运转盘', state: 'running',
   prizes: [{ key: 'p1', label: '10 颗宝石', gems: 10 }],
   remaining_today: 2, remaining_total: 5, used_today: 1, used_total: 3,
-} });
+}, over || {});
+w.__setActKid({ activity: null });
 w.renderActivityKid(box);
-out.hasWheel = box.innerHTML.includes('act-wheel');
-out.canSpin = box.innerHTML.includes('data-act-spin');
-out.sectors = (box.innerHTML.match(/act-sector/g) || []).length;
+out.empty = box.textContent.includes('还没有进行中的活动');
+// 查元素, 不用 innerHTML.includes —— 字符串匹配证明不了"没有转盘"
+out.emptyHasWheel = !!box.querySelector('.act-wheel');
+w.__setActKid({ activity: act() });
+w.renderActivityKid(box);
+out.hasWheel = !!box.querySelector('.act-wheel');
+out.canSpin = !!box.querySelector('[data-act-spin]');
+// .act-sector 是 class token, 匹配不到 .act-sector-text —— 按元素数才准
+out.sectors = box.querySelectorAll('.act-sector').length;
+out.sectorTexts = box.querySelectorAll('.act-sector-text').length;
 // 次数用完 -> 按钮禁用
-w.__setActKid({ activity: {
-  id: 1, title: '幸运转盘', state: 'running',
-  prizes: [{ key: 'p1', label: '10 颗宝石', gems: 10 }],
-  remaining_today: 0, remaining_total: 0, used_today: 2, used_total: 5,
-} });
+w.__setActKid({ activity: act({ remaining_today: 0, remaining_total: 0, used_today: 2, used_total: 5 }) });
 w.renderActivityKid(box);
-out.disabled = box.innerHTML.includes('disabled');
-out.spentText = box.innerHTML.includes('次数已用完');
+const btn = box.querySelector('[data-act-spin]');
+// 查 disabled **属性**, 不用 includes('disabled') —— 任何子串都算命中
+out.disabled = !!btn && btn.disabled === true;
+out.spentText = !!btn && btn.textContent.trim() === '次数已用完';
 console.log(JSON.stringify(out));
 """
     import subprocess as sp
@@ -425,6 +427,322 @@ console.log(JSON.stringify(out));
     assert out["emptyHasWheel"] is False
     assert out["hasWheel"] is True
     assert out["canSpin"] is True
-    assert out["sectors"] >= 1
+    assert out["sectors"] == 1, out       # 一档奖品 = 一个扇区
+    assert out["sectorTexts"] == 1, out
     assert out["disabled"] is True
     assert out["spentText"] is True
+
+
+def test_kid_spin_flow_behaviour():
+    """孩子端抽奖的真实行为 —— 不是源码里有没有某个字符串.
+
+    覆盖: 横幅只在进行中出现 / 页签里不再画第二条横幅 / 请求体只有一个
+    client_token / 中奖才播宝石动画 / 连点只发一次请求 / 转盘角度跨重画
+    保留 / 请求失败后重试带同一个 token (靠服务端幂等, 不能多抽一次).
+    """
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body><div class="pet-body" id="box"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s == null ? '' : s)
+  .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+w.el = (html) => {
+  const t = w.document.createElement('template');
+  t.innerHTML = html;
+  return t.content.firstElementChild;
+};
+const calls = [];
+const toasts = [];
+const gemCalls = [];
+let spinResp = null;
+let spinFails = false;
+let spinDelayMs = 0;
+let prizes = [
+  { key: 'p1', label: '10 颗宝石', gems: 10, probability: 50 },
+  { key: 'p2', label: '多谢参与', gems: 0, probability: 50 },
+];
+const activity = () => ({
+  id: 1, title: '幸运转盘', state: 'running',
+  prizes: prizes,
+  remaining_today: 2, remaining_total: 5, used_today: 1, used_total: 3,
+});
+w.api = async (method, path, body) => {
+  calls.push({ method, path, body });
+  if (path === '/kid/activities') return { activity: activity() };
+  if (method === 'POST' && path.endsWith('/spin')) {
+    if (spinFails) throw new Error('网络断了');
+    if (spinDelayMs) await new Promise(r => setTimeout(r, spinDelayMs));
+    return spinResp;
+  }
+  return {};
+};
+w.toast = (m) => { toasts.push(m); };
+// 宝石弹层默认要等孩子点「收下」才 resolve —— 真实的 _playGemModal 就是这样,
+// 不这么模拟就看不出"次数是在弹层之前还是之后刷新的"。
+let gemPending = null;
+w._playGemAnimation = (n) => { gemCalls.push(n); return new Promise(r => { gemPending = r; }); };
+w.eval(fs.readFileSync(jsPath, 'utf8')
+  + '\n;globalThis.__setActKid = (v) => { _actKid = v; };'
+  + '\n;globalThis.__getActWheelTurns = () => _actWheelTurns;');
+const box = w.document.getElementById('box');
+const out = {};
+const spins = () => calls.filter(c => c.path.endsWith('/spin'));
+// 关掉还开着的宝石弹层 (模拟孩子点了「收下」), 再继续下一个场景
+const closeModal = async () => {
+  if (!gemPending) return;
+  const release = gemPending;
+  gemPending = null;
+  release();
+  await new Promise(r => setTimeout(r, 30));
+};
+const degOf = (s) => {
+  const m = /rotate\((-?[\d.]+)deg\)/.exec(s || '');
+  return m ? parseFloat(m[1]) : null;
+};
+// jsdom 没有 CSS transition, transitionend 不触发 —— 定时补一个,
+// 免得每个用例都去等 4.2s 的兜底。
+const kicker = setInterval(() => {
+  const wl = w.document.querySelector('.act-kid .act-wheel');
+  if (wl) wl.dispatchEvent(new w.Event('transitionend'));
+}, 5);
+
+(async () => {
+  // --- 横幅: 只在进行中出现 ---
+  w.__setActKid({ activity: null });
+  out.bannerNull = w._actBannerHtml();
+  for (const st of ['draft', 'ended', 'archived']) {
+    w.__setActKid({ activity: Object.assign(activity(), { state: st }) });
+    out['banner_' + st] = w._actBannerHtml();
+  }
+  w.__setActKid({ activity: activity() });
+  out.bannerRunning = w._actBannerHtml();
+
+  // --- 页签里不能再画一条横幅 ---
+  w.renderActivityKid(box);
+  out.paneBanners = box.querySelectorAll('.act-banner').length;
+
+  // --- 连点两次 -> 只发一次请求 ---
+  // 第一次点完按钮是灰的, 但 _actRefreshKid 会在抽奖还没走完时把它点亮 ——
+  // 补一刀把按钮点亮, 才测得到 _actSpinning 这道防线。
+  spinResp = { prize: { index: 0, key: 'p1', label: '10 颗宝石', gems: 10 },
+    balance: 22, remaining_today: 1, remaining_total: 4, replayed: false };
+  let btn = box.querySelector('[data-act-spin]');
+  btn.click();
+  btn.disabled = false;
+  btn.click();
+  await new Promise(r => setTimeout(r, 400));
+  out.spinPosts = spins().length;
+  out.spinBodyKeys = Object.keys(spins()[0].body);
+  out.tokenLen = String(spins()[0].body.client_token || '').length;
+  out.gemCalls = gemCalls.slice();
+  out.transformAfterSpin = degOf(box.querySelector('.act-wheel').style.transform);
+  // 宝石弹层还开着呢, 次数就得已经刷新了 —— 不能等孩子点「收下」
+  out.btnEnabledWhileModalOpen = !box.querySelector('[data-act-spin]').disabled;
+  await closeModal();
+
+  // --- 重画活动页签: 转盘角度不能被复位 ---
+  w.renderActivityKid(box);
+  out.transformAfterRerender = degOf(box.querySelector('.act-wheel').style.transform);
+
+  // --- 多谢参与 (gems === 0) 不播宝石动画 ---
+  const gemsBefore = gemCalls.length;
+  spinResp = { prize: { index: 1, key: 'p2', label: '多谢参与', gems: 0 },
+    balance: 22, remaining_today: 1, remaining_total: 4, replayed: false };
+  btn = box.querySelector('[data-act-spin]');
+  btn.click();
+  await new Promise(r => setTimeout(r, 400));
+  out.gemCallsForZero = gemCalls.length - gemsBefore;
+  out.thanksToast = toasts.some(t => t.includes('谢谢参与'));
+  await closeModal();
+
+  // --- 请求失败 -> token 留着, 重试是同一次意图 ---
+  const firstToken = spins()[0].body.client_token;
+  spinFails = true;
+  btn = box.querySelector('[data-act-spin]');
+  btn.click();
+  await new Promise(r => setTimeout(r, 400));
+  out.failedToast = toasts.some(t => t.includes('网络断了'));
+  const failedToken = spins()[spins().length - 1].body.client_token;
+  // 上一轮成功过了 -> 这次是新意图, 必须换一个 token
+  out.newIntentAfterSuccess = failedToken !== firstToken;
+  spinFails = false;
+  spinResp = { prize: { index: 0, key: 'p1', label: '10 颗宝石', gems: 10 },
+    balance: 22, remaining_today: 1, remaining_total: 4, replayed: true };
+  btn = box.querySelector('[data-act-spin]');
+  btn.click();
+  await new Promise(r => setTimeout(r, 400));
+  out.retrySameToken = spins()[spins().length - 1].body.client_token === failedToken;
+  // 服务端说这是重放 (replayed) —— 奖品一样要给孩子看到
+  out.replayedStillShowsPrize = gemCalls.length > gemsBefore;
+  await closeModal();
+
+  // --- 抽奖途中孩子切了页签: 转盘要转到**当前页面上的**那个 ---
+  // 请求还在飞的时候把页签重画一遍, 旧转盘就成了孤儿 —— 用旧容器转的话
+  // 屏幕上的转盘不会动。
+  spinDelayMs = 120;
+  const turnsBefore = w.__getActWheelTurns();
+  btn = box.querySelector('[data-act-spin]');
+  btn.click();
+  await new Promise(r => setTimeout(r, 30));
+  w.renderActivityKid(box);           // 模拟切页签: 旧的转盘被换掉
+  await new Promise(r => setTimeout(r, 500));
+  out.liveWheelDeg = degOf(box.querySelector('.act-wheel').style.transform);
+  out.wheelTurns = w.__getActWheelTurns();
+  out.turnsGrew = out.wheelTurns > turnsBefore;
+  await closeModal();
+
+  // --- 家长在活动进行中改了奖品 -> 抽奖前要同步, 转盘格子跟服务端对得上 ---
+  prizes = [
+    { key: 'p1', label: '10 颗宝石', gems: 10, probability: 34 },
+    { key: 'p2', label: '5 颗宝石', gems: 5, probability: 33 },
+    { key: 'p3', label: '多谢参与', gems: 0, probability: 33 },
+  ];
+  spinResp = { prize: { index: 2, key: 'p3', label: '多谢参与', gems: 0 },
+    balance: 22, remaining_today: 1, remaining_total: 4, replayed: false };
+  btn = box.querySelector('[data-act-spin]');
+  btn.click();
+  await new Promise(r => setTimeout(r, 400));
+  out.sectorsAfterPrizeEdit = box.querySelectorAll('.act-sector').length;
+  await closeModal();
+
+  clearInterval(kicker);
+  console.log(JSON.stringify(out));
+})();
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    # 横幅: 只在进行中出现
+    assert out["bannerNull"] == "", out
+    for st in ("draft", "ended", "archived"):
+        assert out[f"banner_{st}"] == "", out
+    assert out["bannerRunning"], out
+    # 页签里不能再画一条横幅
+    assert out["paneBanners"] == 0, out
+    # 连点两次 -> 一次请求
+    assert out["spinPosts"] == 1, out
+    # 请求体只有 client_token, 长度 8~64
+    assert out["spinBodyKeys"] == ["client_token"], out
+    assert 8 <= out["tokenLen"] <= 64, out
+    # 中奖播动画, 播的正是这次的宝石数
+    assert out["gemCalls"] == [10], out
+    # 弹层开着的时候次数已经刷新了 (按钮能再抽)
+    assert out["btnEnabledWhileModalOpen"] is True, out
+    # 多谢参与不播动画
+    assert out["gemCallsForZero"] == 0, out
+    assert out["thanksToast"] is True, out
+    # 转盘角度跨重画保留 (不能复位成 0)
+    assert out["transformAfterSpin"] is not None, out
+    assert out["transformAfterSpin"] != 0, out
+    assert out["transformAfterRerender"] == out["transformAfterSpin"], out
+    # 请求失败 -> 提示错误; 重试带同一个 token; 重放也照样给奖品
+    assert out["failedToast"] is True, out
+    assert out["newIntentAfterSuccess"] is True, out
+    assert out["retrySameToken"] is True, out
+    assert out["replayedStillShowsPrize"] is True, out
+    # 抽奖途中换了页签 -> 屏幕上那个转盘也要转到中奖格
+    assert out["turnsGrew"] is True, out
+    assert out["liveWheelDeg"] == out["wheelTurns"], out
+    # 家长改了奖品 -> 转盘要按新的列表重画 (跟服务端的下标对得上)
+    assert out["sectorsAfterPrizeEdit"] == 3, out
+
+
+def test_pet_page_switch_to_activity_refetches():
+    """切到「宝石活动」页签前要重新拉一次活动 —— 家长刚发布的要能看到."""
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+// node -e 时用户参数从 argv[1] 开始 —— 直接取最后两个, 不用猜下标。
+const [petPath, actPath] = process.argv.slice(-2);
+const dom = new JSDOM('<!doctype html><html><body><div id="view-pet"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s == null ? '' : s)
+  .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+w.el = (html) => {
+  const t = w.document.createElement('template');
+  t.innerHTML = html;
+  return t.content.firstElementChild;
+};
+const calls = [];
+let activity = {
+  id: 1, title: '幸运转盘', state: 'running',
+  prizes: [{ key: 'p1', label: '10 颗宝石', gems: 10 }],
+  remaining_today: 2, remaining_total: 5,
+};
+w.api = async (method, path) => {
+  calls.push(method + ' ' + path);
+  if (path === '/kid/activities') return { activity: activity };
+  if (path === '/kid/pet') return { gem_balance: 12, energy_stones: 1, status: 'fox', tails: 1, completed_count: 0 };
+  if (path === '/kid/shop') return { gem_balance: 12, items: [] };
+  if (method === 'POST' && path.endsWith('/spin')) {
+    return { prize: { index: 0, key: 'p1', label: '10 颗宝石', gems: 10 },
+      balance: 22, remaining_today: 1, remaining_total: 4, replayed: false };
+  }
+  return {};
+};
+w.toast = () => {};
+// pet.js 和 activity.js 放进同一次 eval —— 浏览器里多个 classic script 共享
+// 同一个全局词法环境 (activity.js 的 `let _actKid` 对 pet.js 可见),
+// 分开 eval 的话 jsdom 不会共享, 测不到真实行为。
+w.eval(fs.readFileSync(petPath, 'utf8') + '\n' + fs.readFileSync(actPath, 'utf8'));
+(async () => {
+  const root = w.document.getElementById('view-pet');
+  // 余额基线先对齐 —— 别让 _maybePlayGemAnimation 弹动画 (jsdom 没有真视频)
+  w.localStorage.setItem('st.gem_seen', '12');
+  await w.loadPetPage();
+  const out = {};
+  const actCalls = () => calls.filter(c => c === 'GET /kid/activities').length;
+  out.activityCallsAfterLoad = actCalls();
+  out.bannerInHeader = !!root.querySelector('.pet-page > .act-banner');
+  // 家长这时发布了新活动
+  activity = { id: 2, title: '新活动', state: 'running',
+    prizes: [{ key: 'p1', label: '5 颗宝石', gems: 5 }], remaining_today: 1, remaining_total: 1 };
+  root.querySelector('[data-pet-pane="activity"]').click();
+  await new Promise(r => setTimeout(r, 300));
+  out.activityCallsAfterSwitch = actCalls();
+  const banner = root.querySelector('.act-banner');
+  out.bannerTitle = banner ? (banner.querySelector('.muted') || {}).textContent : '';
+  out.bannerCount = root.querySelectorAll('.act-banner').length;
+  out.paneHasWheel = !!root.querySelector('.pet-body .act-wheel');
+  // 中奖后余额基线要跟着更新 —— 否则下次进灵宠页, _maybePlayGemAnimation
+  // 会把这份奖励再庆祝一遍 (jsdom 没有真视频, 动画弹层会挂在那, 不影响断言)
+  const kicker = setInterval(() => {
+    const wl = w.document.querySelector('.act-kid .act-wheel');
+    if (wl) wl.dispatchEvent(new w.Event('transitionend'));
+  }, 5);
+  root.querySelector('.pet-body [data-act-spin]').click();
+  await new Promise(r => setTimeout(r, 500));
+  clearInterval(kicker);
+  out.gemSeenAfterWin = w.localStorage.getItem('st.gem_seen');
+  console.log(JSON.stringify(out));
+})();
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/pet.js"),
+         str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out["activityCallsAfterLoad"] == 1, out
+    # 切到「宝石活动」页签前要重新拉一次
+    assert out["activityCallsAfterSwitch"] == 2, out
+    # 家长新发布的活动要能看到 (横幅跟转盘都是新的)
+    assert out["bannerTitle"] == "新活动", out
+    assert out["bannerCount"] == 1, out
+    assert out["paneHasWheel"] is True, out
+    # 中奖后余额基线 = 抽奖响应里的余额 (不是旧基线)
+    assert out["gemSeenAfterWin"] == "22", out

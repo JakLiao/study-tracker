@@ -10,6 +10,7 @@ let _actAdmin = null;      // 家长端活动列表
 let _actKid = null;        // 孩子端活动
 let _actWheelTurns = 0;    // 转盘累计角度 (度)
 let _actSpinning = false;
+let _actSpinToken = null;  // 一次抽奖意图的幂等键 (请求发出后响应丢了要靠它重试)
 
 // ====== 概率与校验 ======
 
@@ -129,9 +130,9 @@ function _actFormHtml(activity) {
       </label>
       <div class="act-form__row">
         <label>开始日期<input name="start_date" type="date"
-               value="${a ? String(a.start_date).slice(0, 10) : ''}" /></label>
+               value="${a ? escapeAttr(String(a.start_date).slice(0, 10)) : ''}" /></label>
         <label>结束日期<input name="end_date" type="date"
-               value="${a ? String(a.end_date).slice(0, 10) : ''}" /></label>
+               value="${a ? escapeAttr(String(a.end_date).slice(0, 10)) : ''}" /></label>
       </div>
       <div class="act-form__row">
         <label>每日可抽次数<input name="daily_limit" type="number" min="1" max="100"
@@ -203,7 +204,7 @@ function renderActivityAdmin(root) {
             ${_actStatusBadge(current.state)}
           </div>
           <p class="muted">
-            ${String(current.start_date).slice(0, 10)} ~ ${String(current.end_date).slice(0, 10)}
+            ${escapeAttr(String(current.start_date).slice(0, 10))} ~ ${escapeAttr(String(current.end_date).slice(0, 10))}
             · 每日 ${current.daily_limit} 次 / 共 ${current.total_limit} 次
             · 已抽 ${current.spin_count} 次 · 累计中奖 ${current.won_gems} 宝石
           </p>
@@ -220,7 +221,7 @@ function renderActivityAdmin(root) {
           <div class="act-history-row">
             <span>${escapeAttr(i.title)}</span>
             ${_actStatusBadge(i.state)}
-            <span class="muted">${String(i.start_date).slice(0, 10)} ~ ${String(i.end_date).slice(0, 10)}</span>
+            <span class="muted">${escapeAttr(String(i.start_date).slice(0, 10))} ~ ${escapeAttr(String(i.end_date).slice(0, 10))}</span>
             <span class="muted">已抽 ${i.spin_count} 次 · 中奖 ${i.won_gems} 宝石</span>
           </div>`).join('') : '<p class="muted">还没有历史活动。</p>'}
       </div>
@@ -462,7 +463,7 @@ function renderActivityKid(box) {
     <div class="act-kid">
       <div class="act-wheel-stage">${_actWheelSvgHtml(prizes, -1)}</div>
       <p class="act-kid__meta">
-        今日还可抽 <b>${left}</b> 次 · 本次活动共 <b>${a.remaining_total}</b> 次
+        今日还可抽 <b>${escapeAttr(left)}</b> 次 · 本次活动共 <b>${escapeAttr(a.remaining_total)}</b> 次
       </p>
       <button type="button" class="primary act-spin-btn" data-act-spin="1"
         ${left > 0 ? '' : 'disabled'}>${left > 0 ? '抽一次' : '次数已用完'}</button>
@@ -483,28 +484,57 @@ function renderActivityKid(box) {
 // 抽一次: 结果由服务端给, 前端只负责把转盘转到那一格。
 async function _actSpin(btn) {
   if (_actSpinning) return;
-  const a = _actKid && _actKid.activity;
-  if (!a) return;
+  const host = btn ? btn.closest('.pet-body') : null;
+  // 一次抽奖意图 = 一个 token。请求发出后响应要是丢了 (断网 / 代理超时),
+  // 重试必须带同一个 token —— 服务端才会把它当成同一次 (replayed),
+  // 而不是多抽一次、多发一份奖品。拿到确定响应后才换新的 token。
+  if (!_actSpinToken) _actSpinToken = _actNewToken();
   _actSpinning = true;
   if (btn) btn.disabled = true;
-  const box = btn ? btn.closest('.act-kid') : null;
+
+  // 家长可能在活动进行中改奖品 —— 抽奖前先同步一次, 让转盘上画的格子
+  // 跟服务端发奖用的下标是同一份列表。同步不到就按现有格子抽。
+  const sigBefore = _actPrizeSig(_actKid && _actKid.activity);
+  try {
+    await loadActivityKid();
+  } catch (e) { /* 同步不到就按现有格子抽 */ }
+  const a = _actKid && _actKid.activity;
+  if (!a) {
+    // 活动刚被家长结束/撤掉了 -> 页签画成空态, 别让按钮一直点不动
+    _actSpinning = false;
+    if (btn) btn.disabled = false;
+    if (host && typeof renderActivityKid === 'function') renderActivityKid(host);
+    return;
+  }
+  // 奖品列表变了 -> 重画转盘 (角度停回上次的位置, 不会复位)
+  if (host && _actPrizeSig(a) !== sigBefore && typeof renderActivityKid === 'function') {
+    renderActivityKid(host);
+  }
+  const liveBtn = host ? host.querySelector('[data-act-spin]') : null;
+  if (liveBtn) liveBtn.disabled = true;
+
   let body;
   try {
     body = await api('POST', `/kid/activities/${a.id}/spin`, {
-      client_token: _actNewToken(),
+      client_token: _actSpinToken,
     });
   } catch (e) {
     toast(e.message);
     _actSpinning = false;
-    if (btn) btn.disabled = false;
+    if (liveBtn) liveBtn.disabled = false;
+    if (btn && btn.isConnected) btn.disabled = false;
     await _actRefreshKid();
-    return;
+    return;   // token 留着 —— 下一次点还是同一次意图
   }
+  // 拿到确定响应了: 这次意图结束, 下次点换新的 token
+  _actSpinToken = null;
 
   const prize = body.prize || {};
   const index = Number(prize.index) || 0;
   const count = (a.prizes || []).length || 1;
-  const wheel = box ? box.querySelector('.act-wheel') : null;
+  // 取当前页面上的活元素 —— 抽奖途中孩子可能切了页签, 之前抓的那个
+  // 容器早被换掉了, 转盘不会转。
+  const wheel = document.querySelector('.act-kid .act-wheel');
   // 先算角度再更新累计值 —— _actTargetAngle 要拿"上一次的角度"做基准
   const deg = _actTargetAngle(index, count, _actWheelTurns);
   _actWheelTurns = deg;
@@ -516,22 +546,34 @@ async function _actSpin(btn) {
     });
   }
   await _actWaitSpin(wheel);
-  _actSpinning = false;
+
+  // 转完就刷次数 —— 别等孩子点「收下」才刷, 那之前按钮一直是灰的
+  await _actRefreshKid();
 
   // 中奖播宝石到账动画; 多谢参与只给一句提示
-  if (Number(prize.gems) > 0) {
+  const gems = Number(prize.gems) || 0;
+  if (gems > 0) {
+    // 余额基线跟着这次中奖一起更新 —— 否则下次打开灵宠页时
+    // _maybePlayGemAnimation 会把这份奖励再庆祝一遍。
+    if (typeof _petMarkGemSeen === 'function') _petMarkGemSeen(body.balance);
     if (typeof _playGemAnimation === 'function') {
-      await _playGemAnimation(Number(prize.gems));
+      await _playGemAnimation(gems);
     } else {
-      toast(`获得 ${prize.gems} 颗宝石`);
+      toast(`获得 ${gems} 颗宝石`);
     }
   } else {
     toast('谢谢参与, 下次再来');
   }
-  await _actRefreshKid();
+  // 弹层挡着页面, 整个流程走完再放开 —— 防止连点开出两次抽奖
+  _actSpinning = false;
   if (typeof _reloadPetData === 'function') {
     try { await _reloadPetData(); } catch (e) { /* 刷新失败别把中奖说成失败 */ }
   }
+}
+
+// 奖品列表的指纹 —— 抽奖前同步一次, 变了才重画转盘。
+function _actPrizeSig(a) {
+  return ((a && a.prizes) || []).map(p => `${p.key}:${p.label}:${p.gems}`).join('|');
 }
 
 function _actNewToken() {
@@ -568,7 +610,7 @@ async function _actRefreshKid() {
   const left = Math.min(a.remaining_today, a.remaining_total);
   const meta = box.querySelector('.act-kid__meta');
   if (meta) {
-    meta.innerHTML = `今日还可抽 <b>${left}</b> 次 · 本次活动共 <b>${a.remaining_total}</b> 次`;
+    meta.innerHTML = `今日还可抽 <b>${escapeAttr(left)}</b> 次 · 本次活动共 <b>${escapeAttr(a.remaining_total)}</b> 次`;
   }
   const btn = box.querySelector('[data-act-spin]');
   if (btn) {

@@ -68,18 +68,22 @@ function renderPetPage(root) {
       <div class="pet-body"></div>
     </div>`;
   root.querySelectorAll('[data-pet-pane]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      _petPane = btn.dataset.petPane;
-      renderPetPage(root);
-    });
+    btn.addEventListener('click', () => { _switchPetPane(btn.dataset.petPane, root); });
   });
   // 横幅点了直接切到「宝石活动」页签
   const goAct = root.querySelector('.act-banner[data-go-activity]');
-  if (goAct) goAct.addEventListener('click', () => {
-    _petPane = 'activity';
-    renderPetPage(root);
-  });
+  if (goAct) goAct.addEventListener('click', () => { _switchPetPane('activity', root); });
   _renderPetBody(root.querySelector('.pet-body'));
+}
+
+// 切页签。切到「宝石活动」时先同步一次活动 —— 家长可能刚发布了新活动,
+// 而灵宠页一直开着, 缓存里的还是旧的, 横幅跟转盘都会是旧内容。
+async function _switchPetPane(pane, root) {
+  _petPane = pane;
+  if (pane === 'activity' && typeof loadActivityKid === 'function') {
+    try { await loadActivityKid(); } catch (e) { /* 同步不到就按缓存显示 */ }
+  }
+  renderPetPage(root);
 }
 
 function _renderPetBody(box) {
@@ -465,14 +469,26 @@ function _playClipModal(opts) {
   });
 }
 
+// 宝石余额基线: 上一次"孩子已经看过"提示时的余额。
+// 差值 = 孩子这次进页面新拿到的宝石 (用来决定要不要播到账动画)。
+const PET_GEM_SEEN_KEY = 'st.gem_seen';
+
 function _maybePlayGemAnimation(balance) {
-  const key = 'st.gem_seen';
+  const key = PET_GEM_SEEN_KEY;
   let seen = 0;
   try { seen = Number(localStorage.getItem(key) || 0); } catch (e) { /* 隐私模式 */ }
   try { localStorage.setItem(key, String(balance)); } catch (e) { /* 忽略 */ }
   const delta = Number(balance) - seen;
   if (!Number.isFinite(delta) || delta <= 0) return;
   _playGemAnimation(delta);
+}
+
+// 转盘中奖后要把余额基线同步过来 —— 否则下次打开灵宠页时
+// _maybePlayGemAnimation 会把这份奖励再庆祝一遍。
+function _petMarkGemSeen(balance) {
+  const n = Number(balance);
+  if (!Number.isFinite(n)) return;
+  try { localStorage.setItem(PET_GEM_SEEN_KEY, String(n)); } catch (e) { /* 隐私模式 */ }
 }
 
 function _playGemAnimation(delta) {
