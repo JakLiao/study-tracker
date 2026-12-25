@@ -220,3 +220,139 @@ def test_end_activity_archives_it(app_client):
     r = app_client.post(f"/api/kid/activities/admin/{aid}/end")
     assert r.status_code == 200, r.text
     assert app_client.get("/api/kid/activities").json()["activity"] is None
+
+
+def _publish(app_client, **over) -> int:
+    aid = _create(app_client, **over)
+    r = app_client.post(f"/api/kid/activities/admin/{aid}/publish")
+    assert r.status_code == 200, r.text
+    return aid
+
+
+def _spin(app_client, aid: int, token: str = "tok-abcdefgh") -> dict:
+    r = app_client.post(f"/api/kid/activities/{aid}/spin", json={"client_token": token})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_spin_writes_ledger_audit_and_spin_row(app_client):
+    aid = _publish(app_client)
+    body = _spin(app_client, aid)
+
+    assert body["prize"]["gems"] >= 0
+    assert body["replayed"] is False
+    assert body["remaining_today"] == 2
+    assert body["remaining_total"] == 9
+
+    gems = app_client.get("/api/kid/gems").json()
+    if body["prize"]["gems"] > 0:
+        assert gems["balance"] == body["prize"]["gems"]
+        assert len(gems["ledger"]) == 1
+        assert gems["ledger"][0]["reason"] == "activity_lottery"
+        assert len(gems["audit"]) == 1
+        assert gems["audit"][0]["action"] == "activity_lottery"
+        assert gems["audit"][0]["delta"] == body["prize"]["gems"]
+        assert gems["audit"][0]["balance_before"] == 0
+        assert gems["audit"][0]["balance_after"] == body["prize"]["gems"]
+    else:
+        # 多谢参与: 只写流水, 不发宝石
+        assert gems["balance"] == 0
+        assert gems["ledger"] == []
+        assert gems["audit"] == []
+
+
+def test_spin_is_idempotent_by_client_token(app_client):
+    aid = _publish(app_client)
+    first = _spin(app_client, aid, token="same-token-0001")
+    second = _spin(app_client, aid, token="same-token-0001")
+
+    assert second["replayed"] is True
+    assert second["prize"] == first["prize"]
+    assert second["balance"] == first["balance"]
+    assert second["remaining_today"] == first["remaining_today"]
+
+    gems = app_client.get("/api/kid/gems").json()
+    assert len(gems["ledger"]) == (1 if first["prize"]["gems"] > 0 else 0)
+    act = app_client.get("/api/kid/activities").json()["activity"]
+    assert act["used_total"] == 1
+
+
+def test_spin_respects_daily_limit(app_client):
+    aid = _publish(app_client, daily_limit=2)
+    _spin(app_client, aid, token="tok-aaaaaaaa")
+    _spin(app_client, aid, token="tok-bbbbbbbb")
+    r = app_client.post(f"/api/kid/activities/{aid}/spin", json={"client_token": "tok-cccccccc"})
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4035"
+
+
+def test_spin_respects_total_limit(app_client):
+    aid = _publish(app_client, total_limit=1)
+    _spin(app_client, aid, token="tok-aaaaaaaa")
+    r = app_client.post(f"/api/kid/activities/{aid}/spin", json={"client_token": "tok-bbbbbbbb"})
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4035"
+
+
+def test_spin_rejected_when_activity_not_running(app_client):
+    past = (_today() - timedelta(days=10)).isoformat()
+    aid = _publish(app_client, start_date=past, end_date=(_today() - timedelta(days=1)).isoformat())
+    r = app_client.post(f"/api/kid/activities/{aid}/spin", json={"client_token": "tok-abcdefgh"})
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4034"
+
+
+def test_spin_rejected_for_unknown_activity(app_client):
+    r = app_client.post("/api/kid/activities/999999/spin", json={"client_token": "tok-abcdefgh"})
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4033"
+
+
+def test_spin_ignores_client_supplied_prize(app_client):
+    """请求体里塞奖品/概率必须被忽略 —— 中奖只由服务端配置决定."""
+    aid = _publish(app_client)
+    r = app_client.post(
+        f"/api/kid/activities/{aid}/spin",
+        json={"client_token": "tok-abcdefgh", "gems": 999, "probability": 100,
+              "prize": {"gems": 999}},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["prize"]["gems"] <= 2  # 配置里最大就是 2
+
+
+def test_test_spin_does_not_write_anything(app_client):
+    before = app_client.get("/api/kid/gems").json()
+    r = app_client.post(
+        "/api/kid/activities/admin/test-spin",
+        json={"prizes": _prizes()},
+    )
+    assert r.status_code == 200, r.text
+    assert "index" in r.json()
+    assert "gems" in r.json()
+
+    after = app_client.get("/api/kid/gems").json()
+    assert after["balance"] == before["balance"]
+    assert len(after["ledger"]) == len(before["ledger"])
+    assert len(after["audit"]) == len(before["audit"])
+
+
+def test_spin_zero_gem_prize_writes_no_ledger(app_client):
+    """多谢参与奖: 只写抽奖流水, 不发宝石、不动余额、不报错."""
+    prizes = [
+        {"key": "none", "label": "多谢参与", "gems": 0, "probability": 100},
+        {"key": "p1", "label": "1 颗宝石", "gems": 1, "probability": 0},
+    ]
+    aid = _publish(app_client, prizes=prizes)
+    body = _spin(app_client, aid)
+
+    assert body["prize"]["key"] == "none"
+    assert body["prize"]["gems"] == 0
+    assert body["balance"] == 0
+    assert body["replayed"] is False
+
+    gems = app_client.get("/api/kid/gems").json()
+    assert gems["balance"] == 0
+    assert gems["ledger"] == []
+    assert gems["audit"] == []
+    act = app_client.get("/api/kid/activities").json()["activity"]
+    assert act["used_total"] == 1

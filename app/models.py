@@ -968,3 +968,39 @@ class ActivityPublishResponse(BaseModel):
 
 class KidActivityResponse(BaseModel):
     activity: ActivityInfo | None = None
+
+
+class ActivitySpinResult(BaseModel):
+    index: int
+    key: str
+    label: str
+    gems: int
+    probability: int
+
+
+class ActivitySpinRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    client_token: Annotated[str, Field(min_length=8, max_length=64)]
+
+
+class ActivitySpinResponse(BaseModel):
+    prize: ActivitySpinResult
+    balance: int
+    remaining_today: int
+    remaining_total: int
+    replayed: bool = False
+
+
+class ActivityTestSpinRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    prizes: list[ActivityPrize]
+
+
+class ActivityTestSpinResponse(BaseModel):
+    index: int
+    key: str
+    label: str
+    gems: int
+    probability: int

@@ -621,6 +621,7 @@ const GEM_ACTION_LABELS = {
   award_a_plus: 'A+ 奖励',
   revoke_a_plus: '撤销 A+',
   spend_shop: '商店消费',
+  activity_lottery: '活动抽奖',
 };
 
 function _gemTime(iso) {

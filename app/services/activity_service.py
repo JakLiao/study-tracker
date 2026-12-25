@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import secrets
 from datetime import date, datetime, timezone
 from typing import Any
 
@@ -20,7 +21,10 @@ from ..db import get_conn
 from ..errors import (
     ActivityConfigInvalidError,
     ActivityNotFoundError,
+    ActivityNotRunningError,
+    ActivityQuotaExhaustedError,
 )
+from . import gem_service
 from .kid_service import _scope, _write_conn, local_today
 
 MIN_PRIZES = 2
@@ -323,3 +327,142 @@ def current_activity() -> dict[str, Any] | None:
             return None
         stats = _stats(conn, int(row["id"]), fam, kid, today)
         return _row_to_info(row, stats=stats)
+
+
+def _pick_prize(prizes: list[dict[str, Any]]) -> tuple[int, dict[str, Any]]:
+    """按概率抽一档. 返回 (下标, 奖品).
+
+    用 secrets.randbelow(100) 取 0~99 的整数, 逐档扣减概率, 命中第一个
+    累计值超过 r 的档 —— 概率合计恰好 100 时必定命中某一档。
+    """
+    r = secrets.randbelow(100)
+    acc = 0
+    for i, prize in enumerate(prizes):
+        acc += int(prize.get("probability") or 0)
+        if r < acc:
+            return i, prize
+    # 理论上到不了这里 (合计=100); 兜底给最后一档, 宁可多奖也不吞奖
+    return len(prizes) - 1, prizes[-1]
+
+
+def spin(activity_id: int, client_token: str) -> dict[str, Any]:
+    """抽一次转盘.
+
+    顺序是刻意的: **先写流水再发宝石**。反过来 (先发宝石再写流水) 的话,
+    并发重复提交时唯一索引虽然挡住了第二条流水, 但宝石已经发了两份。
+
+    统计剩余次数的 _stats 调用必须在**同一个事务里** —— 事务外再查会读到
+    旧快照, 界面上就会显示"抽完还有次数"。
+    """
+    fam, kid = _scope(None, None)
+    today = local_today()
+    with _write_conn(None) as conn:
+        row = conn.execute(
+            "SELECT * FROM gem_activities "
+            "WHERE id = %s AND family_id = %s AND child_id = %s FOR UPDATE",
+            (activity_id, fam, kid),
+        ).fetchone()
+        if not row:
+            raise ActivityNotFoundError()
+        if row["status"] != "published":
+            raise ActivityNotRunningError("活动还没有发布")
+        if not (row["start_date"] <= today <= row["end_date"]):
+            raise ActivityNotRunningError("活动不在有效期内")
+
+        # 幂等: 同一个 token 已经抽过 -> 原样返回, 不再发奖、不再扣次数
+        existing = conn.execute(
+            "SELECT * FROM gem_activity_spins "
+            "WHERE client_token = %s AND family_id = %s AND child_id = %s",
+            (client_token, fam, kid),
+        ).fetchone()
+        if existing:
+            if int(existing["activity_id"]) != activity_id:
+                raise ActivityConfigInvalidError("抽奖凭证无效")
+            stats = _stats(conn, activity_id, fam, kid, today)
+            return {
+                "prize": {
+                    "index": int(existing["prize_index"]),
+                    "key": existing["prize_key"],
+                    "label": existing["prize_label"],
+                    "gems": int(existing["gems"]),
+                    "probability": int(existing["probability"]),
+                },
+                "balance": gem_service.balance_of(conn, fam, kid),
+                "remaining_today": max(0, int(row["daily_limit"]) - stats["used_today"]),
+                "remaining_total": max(0, int(row["total_limit"]) - stats["used_total"]),
+                "replayed": True,
+            }
+
+        stats = _stats(conn, activity_id, fam, kid, today)
+        # 两个上限都要校验 —— 不是取小值
+        if stats["used_today"] >= int(row["daily_limit"]):
+            raise ActivityQuotaExhaustedError("今天的次数已经用完啦")
+        if stats["used_total"] >= int(row["total_limit"]):
+            raise ActivityQuotaExhaustedError("本次活动的次数已经用完啦")
+
+        prizes = validate_prizes(row["prizes"])
+        index, prize = _pick_prize(prizes)
+        gems = int(prize["gems"])
+        now = _now()
+
+        conn.execute(
+            "INSERT INTO gem_activity_spins (family_id, child_id, activity_id, spin_date, "
+            "prize_index, prize_key, prize_label, gems, probability, client_token, created_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (fam, kid, activity_id, today, index, prize["key"], prize["label"], gems,
+             int(prize["probability"]), client_token, now),
+        )
+
+        if gems > 0:
+            # 与"家长手动发放""商店消费"共用同一把孩子行锁, 余额才不会算错
+            gem_service.lock_child(conn, fam, kid)
+            balance = gem_service.balance_of(conn, fam, kid)
+            note = f"{row['title']} · {prize['label']}"
+            cur = conn.execute(
+                "INSERT INTO kid_gem_ledger (family_id, child_id, gem_date, gems, reason, note, created_at) "
+                "VALUES (%s, %s, %s, %s, 'activity_lottery', %s, %s) RETURNING id",
+                (fam, kid, today, gems, note, now),
+            )
+            ledger_id = int(cur.fetchone()["id"])
+            gem_service.record_audit(
+                conn, family_id=fam, child_id=kid,
+                action="activity_lottery", delta=gems,
+                balance_before=balance, balance_after=balance + gems,
+                ref_type="activity", ref_id=activity_id, note=note,
+            )
+            balance = gem_service.balance_of(conn, fam, kid)
+        else:
+            balance = gem_service.balance_of(conn, fam, kid)
+
+        # 剩余次数要在**同一个事务里**重算 —— 事务外查会读到旧快照
+        stats = _stats(conn, activity_id, fam, kid, today)
+        return {
+            "prize": {
+                "index": index,
+                "key": prize["key"],
+                "label": prize["label"],
+                "gems": gems,
+                "probability": int(prize["probability"]),
+            },
+            "balance": balance,
+            "remaining_today": max(0, int(row["daily_limit"]) - stats["used_today"]),
+            "remaining_total": max(0, int(row["total_limit"]) - stats["used_total"]),
+            "replayed": False,
+        }
+
+
+def run_test_spin(prizes: Any) -> dict[str, Any]:
+    """测试抽奖: 用给定配置转一次, **不写任何表、不动余额**.
+
+    函数名不叫 test_spin_ —— pytest 默认会收集 test_ 开头的函数, 放在
+    可导入的模块里容易出意外。
+    """
+    valid = validate_prizes(prizes)
+    index, prize = _pick_prize(valid)
+    return {
+        "index": index,
+        "key": prize["key"],
+        "label": prize["label"],
+        "gems": int(prize["gems"]),
+        "probability": int(prize["probability"]),
+    }

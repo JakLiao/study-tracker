@@ -8,6 +8,10 @@ from ..models import (
     ActivityPublishResponse,
     ActivitySaveRequest,
     ActivitySaveResponse,
+    ActivitySpinRequest,
+    ActivitySpinResponse,
+    ActivityTestSpinRequest,
+    ActivityTestSpinResponse,
     KidActivityResponse,
 )
 from ..services import activity_service
@@ -45,3 +49,17 @@ def publish_activity(activity_id: int) -> ActivityPublishResponse:
 @router.post("/kid/activities/admin/{activity_id}/end", response_model=ActivityPublishResponse)
 def end_activity(activity_id: int) -> ActivityPublishResponse:
     return ActivityPublishResponse.model_validate(activity_service.archive_activity(activity_id))
+
+
+@router.post("/kid/activities/{activity_id}/spin", response_model=ActivitySpinResponse)
+def spin(activity_id: int, body: ActivitySpinRequest) -> ActivitySpinResponse:
+    return ActivitySpinResponse.model_validate(
+        activity_service.spin(activity_id, body.client_token)
+    )
+
+
+@router.post("/kid/activities/admin/test-spin", response_model=ActivityTestSpinResponse)
+def admin_test_spin(body: ActivityTestSpinRequest) -> ActivityTestSpinResponse:
+    return ActivityTestSpinResponse.model_validate(
+        activity_service.run_test_spin([p.model_dump() for p in body.prizes])
+    )
