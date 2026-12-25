@@ -522,6 +522,7 @@ async function awardGem(item, btn) {
 /* ====== 家长端「宝石」页 ====== */
 let _gemToken = null;
 let _gemData = null;
+let _gemTab = 'manage';   // manage = 宝石管理, activity = 宝石活动
 
 function _newGemToken() {
   if (window.crypto && typeof window.crypto.randomUUID === 'function') {
@@ -536,6 +537,9 @@ async function loadGemsPage() {
   root.innerHTML = '<p class="muted">正在数宝石…</p>';
   try {
     _gemData = await api('GET', '/kid/gems');
+    if (_gemTab === 'activity' && typeof loadActivityAdmin === 'function') {
+      try { await loadActivityAdmin(); } catch (e) { /* 活动列表拿不到也要能看宝石页 */ }
+    }
     renderGemsPage(root);
   } catch (e) {
     root.innerHTML = `<p class="muted">宝石账本打不开：${escapeAttr(e.message)}</p>`;
@@ -564,38 +568,72 @@ function renderGemsPage(root) {
           <span>今日 +${data.today_earned}</span>
         </div>
       </header>
-      <form class="gem-form" id="gem-form" novalidate>
-        <div class="gem-form__row">
-          <label>数量
-            <input name="gems" type="number" min="1" max="20" value="1" required>
-          </label>
-          <div class="gem-presets">
-            <button type="button" data-preset="1">1</button>
-            <button type="button" data-preset="2">2</button>
-            <button type="button" data-preset="3">3</button>
-            <button type="button" data-preset="5">5</button>
-          </div>
-        </div>
-        <div class="gem-field">
-          <span>事由</span>
-          ${selectHtml('gem-category', categoryOptions, defaultCategory, '选择事由', '事由')}
-        </div>
-        <label>备注（可不填）
-          <input name="note" maxlength="30" placeholder="例如：主动复习了错题">
-        </label>
-        <button type="submit" class="primary gem-grant-btn">${_petImg(PET_ASSET + '/gems/gem.webp', '', 'gem-ico')}<span>发宝石</span></button>
-      </form>
-      <div class="gem-ledger">
-        <h3>最近记录</h3>
-        ${data.ledger.length ? data.ledger.map(_gemRowHtml).join('') : '<p class="muted">还没有宝石记录。</p>'}
+      <div class="gem-tabs" role="tablist">
+        <button type="button" role="tab" class="gem-tab${_gemTab === 'manage' ? ' is-active' : ''}"
+                data-gem-tab="manage" aria-selected="${_gemTab === 'manage'}">宝石管理</button>
+        <button type="button" role="tab" class="gem-tab${_gemTab === 'activity' ? ' is-active' : ''}"
+                data-gem-tab="activity" aria-selected="${_gemTab === 'activity'}">宝石活动</button>
       </div>
-      <div class="gem-audit">
-        <h3>审计日志</h3>
-        <p class="muted">每次余额变动都留痕，撤销发放也不会删除记录。</p>
-        ${(data.audit || []).length ? data.audit.map(_auditRowHtml).join('') : '<p class="muted">还没有余额变动。</p>'}
-      </div>
+      <div class="gem-tab-body"></div>
     </div>`;
 
+  const body = root.querySelector('.gem-tab-body');
+  if (_gemTab === 'activity') {
+    if (typeof renderActivityAdmin === 'function') renderActivityAdmin(body);
+    else body.innerHTML = '<p class="muted">活动模块未加载。</p>';
+  } else {
+    body.innerHTML = _gemsManageHtml(data, categoryOptions, defaultCategory);
+    _bindGemsManage(body);
+  }
+
+  root.querySelectorAll('[data-gem-tab]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if (_gemTab === btn.dataset.gemTab) return;
+      _gemTab = btn.dataset.gemTab;
+      // 首次切到活动页签时 _actAdmin 还是空的, 先拉一次列表再画
+      if (_gemTab === 'activity' && typeof loadActivityAdmin === 'function') {
+        try { await loadActivityAdmin(); } catch (e) { /* 拿不到活动列表也要能看页签 */ }
+      }
+      renderGemsPage(root);
+    });
+  });
+}
+
+function _gemsManageHtml(data, categoryOptions, defaultCategory) {
+  return `
+    <form class="gem-form" id="gem-form" novalidate>
+      <div class="gem-form__row">
+        <label>数量
+          <input name="gems" type="number" min="1" max="20" value="1" required>
+        </label>
+        <div class="gem-presets">
+          <button type="button" data-preset="1">1</button>
+          <button type="button" data-preset="2">2</button>
+          <button type="button" data-preset="3">3</button>
+          <button type="button" data-preset="5">5</button>
+        </div>
+      </div>
+      <div class="gem-field">
+        <span>事由</span>
+        ${selectHtml('gem-category', categoryOptions, defaultCategory, '选择事由', '事由')}
+      </div>
+      <label>备注（可不填）
+        <input name="note" maxlength="30" placeholder="例如：主动复习了错题">
+      </label>
+      <button type="submit" class="primary gem-grant-btn">${_petImg(PET_ASSET + '/gems/gem.webp', '', 'gem-ico')}<span>发宝石</span></button>
+    </form>
+    <div class="gem-ledger">
+      <h3>最近记录</h3>
+      ${data.ledger.length ? data.ledger.map(_gemRowHtml).join('') : '<p class="muted">还没有宝石记录。</p>'}
+    </div>
+    <div class="gem-audit">
+      <h3>审计日志</h3>
+      <p class="muted">每次余额变动都留痕，撤销发放也不会删除记录。</p>
+      ${(data.audit || []).length ? data.audit.map(_auditRowHtml).join('') : '<p class="muted">还没有余额变动。</p>'}
+    </div>`;
+}
+
+function _bindGemsManage(root) {
   if (typeof initSels === 'function') initSels(root);
   root.querySelectorAll('[data-preset]').forEach(btn => {
     btn.addEventListener('click', () => {
