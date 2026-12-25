@@ -84,17 +84,24 @@ def validate_prizes(prizes: Any) -> list[dict[str, Any]]:
 
 
 def _state(status: str, start_date: date, end_date: date, today: date) -> str:
-    """界面徽章用的四种状态.
+    """界面徽章用的五种状态.
 
     过期不改 status (不跑后台任务), 判定时按日期算。
+
+    **「未开始」必须是单独一种状态。** 以前"还没到开始日期"被算成「已结束」,
+    家长看到自己刚发布的活动标着「已结束」, 以为活动被莫名结束了 —— 于是
+    反复点「发布」(其实它已经是 published 状态, 再点是原地重发, 页面当然
+    没变化)。「还没开始」和「已经结束」是两件事, 徽章上得分开。
     """
     if status == "draft":
         return "draft"
     if status == "archived":
         return "archived"
-    if start_date <= today <= end_date:
-        return "running"
-    return "ended"
+    if today < start_date:
+        return "upcoming"
+    if today > end_date:
+        return "ended"
+    return "running"
 
 
 def _row_to_info(row: dict[str, Any], *, stats: dict[str, int]) -> dict[str, Any]:
@@ -116,6 +123,9 @@ def _row_to_info(row: dict[str, Any], *, stats: dict[str, int]) -> dict[str, Any
         "total_limit": total_limit,
         "prizes": row["prizes"] or [],
         "days_left": max(0, (end_date - today).days),
+        # 还没开始时, days_left 说的是"离结束还有几天", 家长看着别扭。
+        # days_to_start 单独给出"离开始还有几天", 界面据此说"明天开始"。
+        "days_to_start": max(0, (start_date - today).days),
         "used_today": used_today,
         "used_total": used_total,
         # 改小上限到低于已用次数时 clamp 到 0, 不出现负数
@@ -157,10 +167,21 @@ def _validate_limits(daily_limit: int, total_limit: int) -> None:
 
 
 def save_activity(payload: dict[str, Any]) -> dict[str, Any]:
-    """保存活动配置. 有 id 就改原来那条, 没有就新建.
+    """保存活动配置. 有 id 就改原来那条, 没有就新建草稿.
 
-    已发布的活动也允许就地改 —— 家长常常是抽了两次才发现奖品配错了。
-    历史流水里存了奖品快照, 改配置不会篡改已经抽过的记录。
+    **正在进行的活动不能被「保存草稿」改掉。**
+
+    家长点「保存草稿」通常是想配一个新活动, 而表单历史上永远绑着当前那条
+    published —— 保存请求带的就是那条的 id, 服务端就地改掉了它: 标题、
+    奖品、起止日期全被换掉, 孩子端当场就看不到横幅了 (家长看到的是
+    "我的当前活动被直接结束了")。
+
+    所以这条规则钉在服务端: 改一条 published 必须显式带 live_edit=true
+    (前端只在「修改配置」模式下才带), 否则一律拒绝。已归档的活动是只读的
+    —— 想要新活动就新建一条, 别把旧记录改花了。
+
+    就地改 (live_edit=true) 仍然是允许的 —— 家长常常是抽了两次才发现奖品配
+    错了。历史流水里存了奖品快照, 改配置不会篡改已经抽过的记录。
     """
     fam, kid = _scope(None, None)
     title = str(payload.get("title") or "").strip()
@@ -182,12 +203,19 @@ def save_activity(payload: dict[str, Any]) -> dict[str, Any]:
         activity_id = payload.get("id")
         if activity_id:
             row = conn.execute(
-                "SELECT id FROM gem_activities "
+                "SELECT id, status FROM gem_activities "
                 "WHERE id = %s AND family_id = %s AND child_id = %s FOR UPDATE",
                 (activity_id, fam, kid),
             ).fetchone()
             if not row:
                 raise ActivityNotFoundError()
+            status = row["status"]
+            if status == "archived":
+                raise ActivityConfigInvalidError("已结束的活动不能修改, 请新建一个活动")
+            if status == "published" and not payload.get("live_edit"):
+                raise ActivityConfigInvalidError(
+                    "正在进行的活动不能被保存成草稿, 请用「修改配置」, 或者新建一个活动"
+                )
             conn.execute(
                 "UPDATE gem_activities SET title = %s, start_date = %s, end_date = %s, "
                 "daily_limit = %s, total_limit = %s, prizes = %s, updated_at = %s "
@@ -195,9 +223,6 @@ def save_activity(payload: dict[str, Any]) -> dict[str, Any]:
                 (title, start_date, end_date, daily_limit, total_limit,
                  Jsonb(prizes), now, activity_id),
             )
-            status = conn.execute(
-                "SELECT status FROM gem_activities WHERE id = %s", (activity_id,)
-            ).fetchone()["status"]
         else:
             cur = conn.execute(
                 "INSERT INTO gem_activities (family_id, child_id, title, status, "
@@ -279,6 +304,12 @@ def publish_activity(activity_id: int) -> dict[str, Any]:
                 if row["end_date"] < row["start_date"]:
                     raise ActivityConfigInvalidError("结束日期不能早于开始日期")
                 _validate_limits(int(row["daily_limit"]), int(row["total_limit"]))
+                # 整段日期都在过去 —— 发布了也看不见孩子端, 却会把正在进行的
+                # 那个顶掉 (归档)。与其发布完一脸懵, 不如当场说清楚。
+                if row["end_date"] < local_today():
+                    raise ActivityConfigInvalidError(
+                        "活动日期已经过去了, 请把结束日期改到今天或以后再发布"
+                    )
                 _publish_lock(conn, fam, kid)
                 conn.execute(
                     "UPDATE gem_activities SET status = 'published', published_at = %s, "

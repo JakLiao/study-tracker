@@ -13,17 +13,31 @@
   font-size: 12px; background: #f1e9dc; color: #6d6155;
 }
 .act-badge.is-running { background: #e6f4ea; color: #2f7d4f; }
+/* 「未开始」跟「已结束」要分得开: 刚发布、还没到开始日期的活动不是结束 ——
+   标成「已结束」会让家长以为活动被莫名结束了 (然后反复点发布)。 */
+.act-badge.is-upcoming { background: #fff2d6; color: #9a6a12; }
 .act-badge.is-ended, .act-badge.is-archived { background: #eeeae4; color: #8a8078; }
 
 .act-current {
   border: 1px solid var(--line, #e8dfd0); border-radius: 12px;
   padding: 12px 14px; margin-bottom: 14px; background: #fffdf8;
 }
+.act-current--draft { background: #fdfaf3; }
 .act-current__head { display: flex; align-items: center; gap: 8px; }
-.act-current__btns { margin-top: 10px; }
+.act-current__btns { margin-top: 10px; display: flex; gap: 10px; flex-wrap: wrap; }
+.act-current__when { margin: 6px 0 0; }
+
+.act-drafts { margin-bottom: 14px; }
+.act-drafts__title { margin: 0 0 8px; font-size: 14px; color: #6d6155; }
 
 .act-form-box { margin-bottom: 18px; }
 .act-form { display: flex; flex-direction: column; gap: 12px; }
+.act-form__head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap;
+}
+.act-form__head h4 { margin: 0; font-size: 15px; }
+.act-form__hint { margin: -6px 0 0; }
 .act-form__row { display: flex; gap: 12px; flex-wrap: wrap; }
 .act-form__row > label { flex: 1 1 160px; }
 .act-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #6d6155; }

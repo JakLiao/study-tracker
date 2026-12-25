@@ -203,15 +203,125 @@ def test_child_sees_nothing_when_no_activity(app_client):
 
 
 def test_expired_activity_is_not_running(app_client):
-    past = (_today() - timedelta(days=10)).isoformat()
-    aid = _create(app_client, start_date=past, end_date=(_today() - timedelta(days=1)).isoformat())
-    app_client.post(f"/api/kid/activities/admin/{aid}/publish")
+    aid = _publish_expired(app_client)
 
     r = app_client.get("/api/kid/activities")
     assert r.json()["activity"] is None
 
     items = app_client.get("/api/kid/activities/admin").json()["items"]
     assert items[0]["state"] == "ended"
+
+
+def test_future_activity_is_upcoming_not_ended(app_client):
+    """还没到开始日期的活动是「未开始」, 不是「已结束」.
+
+    以前这两种情况都返回 ended —— 家长看到自己刚发布的活动标着「已结束」,
+    以为活动被莫名结束了, 于是反复点「发布」(其实它已经是 published 状态,
+    再点是原地重发, 页面当然没变化)。
+    """
+    tomorrow = _today() + timedelta(days=1)
+    aid = _create(app_client, start_date=tomorrow.isoformat(), end_date=tomorrow.isoformat())
+    app_client.post(f"/api/kid/activities/admin/{aid}/publish")
+
+    items = app_client.get("/api/kid/activities/admin").json()["items"]
+    assert items[0]["status"] == "published"
+    assert items[0]["state"] == "upcoming"
+    assert items[0]["days_to_start"] == 1
+    # 孩子端现在还看不到它 (还没开始)
+    assert app_client.get("/api/kid/activities").json()["activity"] is None
+
+
+def test_today_activity_is_running(app_client):
+    today = _today()
+    aid = _create(app_client, start_date=today.isoformat(), end_date=today.isoformat())
+    app_client.post(f"/api/kid/activities/admin/{aid}/publish")
+
+    items = app_client.get("/api/kid/activities/admin").json()["items"]
+    assert items[0]["state"] == "running"
+    assert items[0]["days_to_start"] == 0
+
+
+def test_save_draft_cannot_overwrite_published_activity(app_client):
+    """「保存草稿」不许改正在进行的活动 —— 家长点一下, 线上活动就没了.
+
+    表单历史上永远绑着当前那条 published, 保存请求带的就是它的 id。
+    服务端就地改掉之后, 起止日期/奖品全被换掉, 孩子端当场看不到横幅。
+    这条规则现在钉在服务端: 不带 live_edit 一律拒绝。
+    """
+    aid = _create(app_client, title="正在进行的")
+    app_client.post(f"/api/kid/activities/admin/{aid}/publish")
+
+    tomorrow = (_today() + timedelta(days=1)).isoformat()
+    r = app_client.post(
+        "/api/kid/activities/admin",
+        json=_payload(id=aid, title="被改掉的", start_date=tomorrow,
+                      end_date=tomorrow),
+    )
+    assert r.status_code == 400, r.text
+    assert r.json()["error"]["code"] == "4036"
+
+    # 线上活动必须原封不动
+    items = app_client.get("/api/kid/activities/admin").json()["items"]
+    live = [i for i in items if i["status"] == "published"][0]
+    assert live["id"] == aid
+    assert live["title"] == "正在进行的"
+    assert live["start_date"] == _today().isoformat()
+
+
+def test_save_with_live_edit_updates_published_activity(app_client):
+    """显式声明 live_edit 才允许就地改正在进行的活动 (家长点「修改配置」)。"""
+    aid = _create(app_client, title="正在进行的")
+    app_client.post(f"/api/kid/activities/admin/{aid}/publish")
+
+    r = app_client.post(
+        "/api/kid/activities/admin",
+        json=_payload(id=aid, live_edit=True, title="改过奖品名"),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "published"
+
+    items = app_client.get("/api/kid/activities/admin").json()["items"]
+    assert items[0]["title"] == "改过奖品名"
+    assert items[0]["status"] == "published"
+
+
+def test_save_cannot_modify_archived_activity(app_client):
+    aid = _create(app_client)
+    app_client.post(f"/api/kid/activities/admin/{aid}/publish")
+    app_client.post(f"/api/kid/activities/admin/{aid}/end")
+
+    r = app_client.post(
+        "/api/kid/activities/admin",
+        json=_payload(id=aid, title="改花掉的", live_edit=True),
+    )
+    assert r.status_code == 400, r.text
+    assert r.json()["error"]["code"] == "4036"
+
+
+def test_publish_rejects_activity_whose_dates_have_passed(app_client):
+    """整段日期都在过去 —— 发布了孩子端也看不见, 却会把线上活动顶掉。"""
+    past = (_today() - timedelta(days=10)).isoformat()
+    aid = _create(app_client, start_date=past, end_date=(_today() - timedelta(days=1)).isoformat())
+    r = app_client.post(f"/api/kid/activities/admin/{aid}/publish")
+    assert r.status_code == 400, r.text
+    assert r.json()["error"]["code"] == "4036"
+    assert "过去" in r.json()["error"]["message"]
+
+
+def test_publish_keeps_current_activity_until_new_one_is_published(app_client):
+    """存草稿不动线上活动; 发布新活动才替换它。"""
+    live = _create(app_client, title="线上")
+    app_client.post(f"/api/kid/activities/admin/{live}/publish")
+
+    draft = _create(app_client, title="新活动")
+    items = {i["title"]: i for i in app_client.get("/api/kid/activities/admin").json()["items"]}
+    assert items["线上"]["status"] == "published"
+    assert items["新活动"]["status"] == "draft"
+
+    app_client.post(f"/api/kid/activities/admin/{draft}/publish")
+    items = {i["title"]: i for i in app_client.get("/api/kid/activities/admin").json()["items"]}
+    assert items["线上"]["status"] == "archived"
+    assert items["新活动"]["status"] == "published"
 
 
 def test_end_activity_archives_it(app_client):
@@ -226,6 +336,24 @@ def _publish(app_client, **over) -> int:
     aid = _create(app_client, **over)
     r = app_client.post(f"/api/kid/activities/admin/{aid}/publish")
     assert r.status_code == 200, r.text
+    return aid
+
+
+def _publish_expired(app_client) -> int:
+    """造一个「已经过期、但状态还是 published」的活动.
+
+    绕开发布接口直接改库 —— 发布接口现在会拒绝整段日期都在过去的活动
+    (发了也看不见孩子端, 却会把线上活动顶掉)。这里要的是"过期"这个
+    判定场景, 不是"发布一个过期活动"这个动作。
+    """
+    from app.db import get_conn
+
+    aid = _publish(app_client)
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE gem_activities SET start_date = %s, end_date = %s WHERE id = %s",
+            (_today() - timedelta(days=10), _today() - timedelta(days=1), aid),
+        )
     return aid
 
 
@@ -295,8 +423,7 @@ def test_spin_respects_total_limit(app_client):
 
 
 def test_spin_rejected_when_activity_not_running(app_client):
-    past = (_today() - timedelta(days=10)).isoformat()
-    aid = _publish(app_client, start_date=past, end_date=(_today() - timedelta(days=1)).isoformat())
+    aid = _publish_expired(app_client)
     r = app_client.post(f"/api/kid/activities/{aid}/spin", json={"client_token": "tok-abcdefgh"})
     assert r.status_code == 400
     assert r.json()["error"]["code"] == "4034"

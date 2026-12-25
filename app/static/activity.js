@@ -146,10 +146,96 @@ const ACT_PRESET_PRIZES = [
 
 const ACT_STATE_LABELS = {
   draft: '草稿',
+  upcoming: '未开始',
   running: '进行中',
   ended: '已结束',
   archived: '已归档',
 };
+
+// 表单当前编辑的目标。
+//
+// 为什么必须显式: 表单历史上永远绑着"当前那条"活动, 家长点「保存草稿」时
+// 请求里带的也是那条 published 的 id —— 服务端就地改掉了它, 标题/奖品/起止
+// 日期全被换掉, 正在跑的活动当场就结束了 (家长看到的是"我的当前活动被直接
+// 结束了")。现在目标分三种, 谁在编谁负责:
+//   { id: null, mode: 'new' }    新建活动 —— 保存 = 存成草稿, 不碰线上活动
+//   { id: 12,  mode: 'draft' }  编辑草稿 —— 保存 = 更新那条草稿
+//   { id: 13,  mode: 'live' }   修改配置 —— 保存 = 就地改正在进行的活动
+let _actTarget = null;
+
+// 活动列表的三种取法: 正在进行的 / 所有草稿 / 全部。
+function _actItems() {
+  return (_actAdmin && Array.isArray(_actAdmin.items)) ? _actAdmin.items : [];
+}
+function _actLive() {
+  return _actItems().find(i => i.status === 'published') || null;
+}
+function _actDraftList() {
+  return _actItems().filter(i => i.status === 'draft');
+}
+
+// 解析表单当前该编辑谁。显式选过就用选的那个; 没选过 —— 或者选的那个已经
+// 没了 (被结束了/删了) —— 一律回到"新建活动"。
+//
+// 默认是新建而不是"正在进行的那个": 默认绑着线上活动, 家长顺手一存就会把
+// 线上活动改掉, 这正是这个坑的来源。
+function _actResolveTarget() {
+  if (_actTarget) {
+    const hit = _actItems().find(i => i.id === _actTarget.id);
+    if (hit && hit.status === 'published') {
+      return { id: hit.id, mode: 'live', item: hit };
+    }
+    if (hit && hit.status === 'draft') {
+      return { id: hit.id, mode: 'draft', item: hit };
+    }
+    _actTarget = null;
+  }
+  return { id: null, mode: 'new', item: null };
+}
+
+// 浏览器本地日期 (YYYY-MM-DD)。跟服务端 local_today() 同一时区口径。
+function _actToday() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+// 日期加减, 返回 YYYY-MM-DD。拿本地中午当基准, 免得时区把日子挪一天。
+function _actShiftDate(iso, days) {
+  const d = new Date(`${iso}T12:00:00`);
+  d.setDate(d.getDate() + days);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+// 二次确认。confirmDialog 来自 app.js —— 测试里只加载 activity.js,
+// 没有它, 退回原生 confirm, 别让整条流程崩掉。
+function _actConfirm(opts) {
+  if (typeof confirmDialog === 'function') return confirmDialog(opts);
+  return Promise.resolve(!!window.confirm(`${opts.title}\n${opts.lead || ''}`));
+}
+
+// 活动的时间状态说明。家长靠这句话判断"孩子端现在能不能玩"。
+function _actWhenText(a) {
+  const start = String(a.start_date || '').slice(0, 10);
+  const end = String(a.end_date || '').slice(0, 10);
+  if (a.state === 'upcoming') {
+    const n = Number(a.days_to_start) || 0;
+    const rel = n <= 0 ? '今天开始' : (n === 1 ? '明天开始' : `${n} 天后开始`);
+    return `还没开始 · ${rel}（${start} 起），孩子端现在还看不到横幅`;
+  }
+  if (a.state === 'running') {
+    const left = Number(a.days_left) || 0;
+    return `进行中 · 今天还能玩，${left > 0 ? `还剩 ${left} 天` : '今天是最后一天'}（${end} 结束）`;
+  }
+  if (a.state === 'ended') {
+    return `已过结束日期（${end}），孩子端看不到横幅`;
+  }
+  if (a.state === 'draft') {
+    return '草稿 · 还没发布，孩子端看不到';
+  }
+  return '';
+}
 
 async function loadActivityAdmin() {
   _actAdmin = await api('GET', '/kid/activities/admin');
@@ -175,22 +261,45 @@ function _actPrizeRowHtml(p, i) {
     </div>`;
 }
 
-function _actFormHtml(activity) {
-  const a = activity || null;
+// 表单头部 + 提示语。mode 决定按钮上写什么、保存时会不会碰到线上活动。
+function _actFormHeadHtml(target) {
+  const live = target.mode === 'live';
+  const draft = target.mode === 'draft';
+  const title = live
+    ? `修改配置 · ${target.item.title}`
+    : (draft ? `编辑草稿 · ${target.item.title}` : '新建活动');
+  const hint = live
+    ? '正在修改进行中的活动，保存后立即生效 —— 改了起止日期，今天还能不能抽会跟着变。'
+    : (draft
+      ? '草稿还没发布，孩子端看不到；点「发布」才会生效。'
+      : '这是新活动：保存成草稿不会影响正在进行的活动，点「发布」才会替换它。');
+  return `
+    <div class="act-form__head">
+      <h4>${escapeAttr(title)}</h4>
+      ${target.mode === 'new' ? '' : '<button type="button" class="ghost" id="act-new">新建活动</button>'}
+    </div>
+    <p class="muted act-form__hint">${escapeAttr(hint)}</p>`;
+}
+
+function _actFormHtml(target) {
+  const a = target.item;
   const prizes = a && a.prizes && a.prizes.length
     ? a.prizes
     : ACT_PRESET_PRIZES.map(p => Object.assign({}, p));
+  const today = _actToday();
+  const startDate = a ? String(a.start_date).slice(0, 10) : today;
+  const endDate = a ? String(a.end_date).slice(0, 10) : _actShiftDate(today, 6);
+  const saveText = target.mode === 'live' ? '保存修改' : '保存草稿';
   return `
     <div class="act-form" id="act-form">
+      ${_actFormHeadHtml(target)}
       <label>活动标题
         <input name="title" maxlength="20" placeholder="例如：幸运转盘"
                value="${escapeAttr(a ? a.title : '')}" />
       </label>
       <div class="act-form__row">
-        <label>开始日期<input name="start_date" type="date"
-               value="${a ? escapeAttr(String(a.start_date).slice(0, 10)) : ''}" /></label>
-        <label>结束日期<input name="end_date" type="date"
-               value="${a ? escapeAttr(String(a.end_date).slice(0, 10)) : ''}" /></label>
+        <label>开始日期<input name="start_date" type="date" value="${escapeAttr(startDate)}" /></label>
+        <label>结束日期<input name="end_date" type="date" value="${escapeAttr(endDate)}" /></label>
       </div>
       <div class="act-form__row">
         <label>每日可抽次数<input name="daily_limit" type="number" min="1" max="100"
@@ -210,7 +319,7 @@ function _actFormHtml(activity) {
       </div>
       <div class="act-actions">
         <button type="button" class="ghost" id="act-test-spin">测试抽奖</button>
-        <button type="button" id="act-save">保存草稿</button>
+        <button type="button" id="act-save">${escapeAttr(saveText)}</button>
         <button type="button" class="primary" id="act-publish">发布</button>
       </div>
     </div>`;
@@ -248,31 +357,64 @@ function _actRefreshTotal(box) {
   return prizes;
 }
 
+// 正在进行的活动卡片。
+function _actLiveCardHtml(a) {
+  return `
+    <div class="act-current">
+      <div class="act-current__head">
+        <strong>${escapeAttr(a.title)}</strong>
+        ${_actStatusBadge(a.state)}
+      </div>
+      <p class="muted">
+        ${escapeAttr(String(a.start_date).slice(0, 10))} ~ ${escapeAttr(String(a.end_date).slice(0, 10))}
+        · 每日 ${a.daily_limit} 次 / 共 ${a.total_limit} 次
+        · 已抽 ${a.spin_count} 次 · 累计中奖 ${a.won_gems} 宝石
+      </p>
+      <p class="muted act-current__when">${escapeAttr(_actWhenText(a))}</p>
+      <div class="act-current__btns">
+        <button type="button" class="ghost" id="act-edit-live">修改配置</button>
+        <button type="button" class="ghost" id="act-end">结束活动</button>
+      </div>
+    </div>`;
+}
+
+// 草稿卡片。草稿是家长配到一半的东西 —— 看得见、删得掉, 免得攒一堆。
+function _actDraftsHtml(drafts) {
+  return `
+    <div class="act-drafts">
+      <h4 class="act-drafts__title">草稿</h4>
+      ${drafts.map(a => `
+        <div class="act-current act-current--draft">
+          <div class="act-current__head">
+            <strong>${escapeAttr(a.title)}</strong>
+            ${_actStatusBadge(a.state)}
+          </div>
+          <p class="muted">
+            ${escapeAttr(String(a.start_date).slice(0, 10))} ~ ${escapeAttr(String(a.end_date).slice(0, 10))}
+            · 每日 ${a.daily_limit} 次 / 共 ${a.total_limit} 次
+          </p>
+          <div class="act-current__btns">
+            <button type="button" class="ghost" data-act-edit-draft="${a.id}">继续编辑</button>
+            <button type="button" class="ghost" data-act-del-draft="${a.id}">删除</button>
+          </div>
+        </div>`).join('')}
+    </div>`;
+}
+
 function renderActivityAdmin(root) {
-  const items = (_actAdmin && _actAdmin.items) || [];
-  const current = items.find(i => i.status === 'published') || items.find(i => i.status === 'draft');
+  const items = _actItems();
+  const live = _actLive();
+  const drafts = _actDraftList();
+  const target = _actResolveTarget();
   root.innerHTML = `
     <div class="act-admin">
       <h3>宝石活动</h3>
       <p class="muted">配置一个转盘活动，发布后孩子端灵宠页顶部会出现横幅。</p>
-      ${current ? `
-        <div class="act-current">
-          <div class="act-current__head">
-            <strong>${escapeAttr(current.title)}</strong>
-            ${_actStatusBadge(current.state)}
-          </div>
-          <p class="muted">
-            ${escapeAttr(String(current.start_date).slice(0, 10))} ~ ${escapeAttr(String(current.end_date).slice(0, 10))}
-            · 每日 ${current.daily_limit} 次 / 共 ${current.total_limit} 次
-            · 已抽 ${current.spin_count} 次 · 累计中奖 ${current.won_gems} 宝石
-          </p>
-          <div class="act-current__btns">
-            ${current.status === 'published'
-              ? '<button type="button" class="ghost" id="act-end">结束活动</button>'
-              : '<button type="button" class="primary" id="act-publish-top">发布</button>'}
-          </div>
-        </div>` : '<p class="muted">还没有活动，下面配置一个。</p>'}
-      <div class="act-form-box">${_actFormHtml(current)}</div>
+      ${live
+        ? _actLiveCardHtml(live)
+        : '<p class="muted">还没有已发布的活动，下面配置一个。</p>'}
+      ${drafts.length ? _actDraftsHtml(drafts) : ''}
+      <div class="act-form-box">${_actFormHtml(target)}</div>
       <div class="act-history">
         <h4>历史活动</h4>
         ${items.length ? items.map(i => `
@@ -284,15 +426,16 @@ function renderActivityAdmin(root) {
           </div>`).join('') : '<p class="muted">还没有历史活动。</p>'}
       </div>
     </div>`;
-  _bindActivityAdmin(root);
+  _bindActivityAdmin(root, target);
 }
 
-function _bindActivityAdmin(root) {
+function _bindActivityAdmin(root, initialTarget) {
   const box = root.querySelector('#act-form');
   if (!box) return;
   const form = box;
-  const editing = (_actAdmin && _actAdmin.items || []).find(i => i.status === 'published')
-    || (_actAdmin && _actAdmin.items || []).find(i => i.status === 'draft');
+  // target 必须是**可变的**: 存完草稿之后目标就变了 (新草稿的 id),
+  // 紧接着点「发布」要发布的是那条草稿 —— 不是再新建一条。
+  let target = initialTarget;
 
   const rowsBox = box.querySelector('.act-prize-rows');
   rowsBox.addEventListener('input', () => _actRefreshTotal(form));
@@ -309,10 +452,11 @@ function _bindActivityAdmin(root) {
   });
   _actRefreshTotal(form);
 
+  // 收集表单内容。id 只在编辑某条具体活动时才带 ——
+  // 新建活动必须**不带 id**, 否则服务端会把它当成"改这条", 线上活动就被改掉了。
   const collect = () => {
     const prizes = _actCollectPrizes(form);
-    return {
-      id: editing && editing.status !== 'archived' ? editing.id : undefined,
+    const body = {
       title: form.querySelector('input[name="title"]').value.trim(),
       start_date: form.querySelector('input[name="start_date"]').value,
       end_date: form.querySelector('input[name="end_date"]').value,
@@ -320,7 +464,58 @@ function _bindActivityAdmin(root) {
       total_limit: Number(form.querySelector('input[name="total_limit"]').value),
       prizes,
     };
+    if (target.mode === 'live') {
+      body.id = target.id;
+      // 改正在进行的活动必须显式声明 —— 服务端据此放行 (见 activity_service.save_activity)
+      body.live_edit = true;
+    } else if (target.mode === 'draft') {
+      body.id = target.id;
+    }
+    return body;
   };
+
+  // 切表单目标: 重新画整页, 目标写在 _actTarget 里, 画完接着用。
+  const switchTarget = (next) => {
+    _actTarget = next;
+    renderActivityAdmin(root);
+  };
+
+  const newBtn = box.querySelector('#act-new');
+  if (newBtn) newBtn.addEventListener('click', () => switchTarget(null));
+
+  const editLiveBtn = root.querySelector('#act-edit-live');
+  if (editLiveBtn) editLiveBtn.addEventListener('click', () => {
+    const live = _actLive();
+    if (!live) return;
+    switchTarget({ id: live.id, mode: 'live' });
+  });
+
+  root.querySelectorAll('[data-act-edit-draft]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      switchTarget({ id: Number(btn.dataset.actEditDraft), mode: 'draft' });
+    });
+  });
+
+  root.querySelectorAll('[data-act-del-draft]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const id = Number(btn.dataset.actDelDraft);
+      const ok = await _actConfirm({
+        title: '删除草稿',
+        lead: '草稿删掉就找不回来了（孩子端的活动不受影响）。',
+        okText: '删除',
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        await api('DELETE', `/kid/activities/admin/${id}`);
+        if (_actTarget && _actTarget.id === id) _actTarget = null;
+        toast('草稿已删除');
+        await loadGemsPage();
+      } catch (e) {
+        toast(e.message);
+      }
+    });
+  });
 
   const testBtn = box.querySelector('#act-test-spin');
   if (testBtn) testBtn.addEventListener('click', async () => {
@@ -345,7 +540,11 @@ function _bindActivityAdmin(root) {
     saveBtn.disabled = true;
     try {
       const r = await api('POST', '/kid/activities/admin', body);
-      toast('已保存草稿');
+      // 存完就记住存的是哪一条 —— 紧接着点「发布」要发布**它**,
+      // 不然会另建一条新的 (草稿留一个孤儿, 线上活动还被顶掉)。
+      target = { id: r.id, mode: body.live_edit ? 'live' : 'draft' };
+      _actTarget = target;
+      toast(body.live_edit ? '已保存修改' : '已保存草稿');
       // loadGemsPage 会重新拉活动列表并重画整页 (含页签) —— 不要在这里再画一遍
       await loadGemsPage();
     } catch (e) {
@@ -355,7 +554,6 @@ function _bindActivityAdmin(root) {
   });
 
   const publishBtn = box.querySelector('#act-publish');
-  const publishTop = root.querySelector('#act-publish-top');
   // 发布没有幂等键, 双击会建出两条活动 (第二条再把第一条归档, 列表里多一条
   // 孤儿「已归档」)。用一个 in-flight 标志 + 禁用按钮挡住。
   let publishing = false;
@@ -363,20 +561,33 @@ function _bindActivityAdmin(root) {
     if (publishing) return;
     const body = collect();
     if (!_actIsValid(body.prizes)) { toast('概率合计必须是 100%'); return; }
+    const live = _actLive();
+    // 发布新活动会把正在进行的那个顶掉 (归档) —— 先说清楚,
+    // 不然家长点完发现当前活动没了, 会以为是自己误操作。
+    if (target.mode !== 'live' && live) {
+      const ok = await _actConfirm({
+        title: '发布新活动',
+        lead: `发布后，当前活动「${live.title}」会立刻结束，孩子端马上换成新活动。`,
+        okText: '发布',
+        danger: true,
+      });
+      if (!ok) return;
+    }
     publishing = true;
     if (publishBtn) publishBtn.disabled = true;
-    if (publishTop) publishTop.disabled = true;
-    let aid = editing && editing.status !== 'archived' ? editing.id : null;
+    let aid = (target.mode === 'live' || target.mode === 'draft') ? target.id : null;
     try {
-      if (!aid) {
-        const saved = await api('POST', '/kid/activities/admin', body);
-        aid = saved.id;
-      } else {
-        await api('POST', '/kid/activities/admin', body);
-      }
+      // 先存再发: 表单里的最新内容要落到库里。
+      // 新建活动时这里不带 id —— 服务端建一条草稿, 再把它的 id 拿回来发布。
+      const saved = await api('POST', '/kid/activities/admin', body);
+      if (!aid) aid = saved.id;
       await api('POST', `/kid/activities/admin/${aid}/publish`);
-      toast('已发布，孩子端灵宠页顶部会出现横幅');
+      target = { id: aid, mode: 'live' };
+      _actTarget = target;
+      // 先刷新再提示: 提示要说"什么时候生效", 那是服务端的判定 (本地时区
+      // 可能和服务端差一天), 刷新完拿服务端的 state 来写提示。
       await loadGemsPage();
+      toast(_actPublishToast(aid));
     } catch (e) {
       toast(e.message);
     } finally {
@@ -385,15 +596,15 @@ function _bindActivityAdmin(root) {
       // 别把一个非法配置放行。
       const stillOk = _actIsValid(_actCollectPrizes(form));
       if (publishBtn) publishBtn.disabled = !stillOk;
-      if (publishTop) publishTop.disabled = !stillOk;
     }
   };
   if (publishBtn) publishBtn.addEventListener('click', doPublish);
-  if (publishTop) publishTop.addEventListener('click', doPublish);
 
   const endBtn = root.querySelector('#act-end');
   if (endBtn) endBtn.addEventListener('click', async () => {
-    const ok = await confirmDialog({
+    const live = _actLive();
+    if (!live) return;
+    const ok = await _actConfirm({
       title: '结束活动',
       lead: '结束后孩子端立刻看不到横幅，也不能再抽奖。',
       okText: '结束活动',
@@ -401,13 +612,32 @@ function _bindActivityAdmin(root) {
     });
     if (!ok) return;
     try {
-      await api('POST', `/kid/activities/admin/${editing.id}/end`);
+      await api('POST', `/kid/activities/admin/${live.id}/end`);
+      if (_actTarget && _actTarget.id === live.id) _actTarget = null;
       toast('活动已结束');
       await loadGemsPage();
     } catch (e) {
       toast(e.message);
     }
   });
+}
+
+// 发布成功后的提示。生效时间按**服务端**的判定写 ——
+// 家长要看到的是"什么时候能玩", 不是一句空泛的"已发布"。
+function _actPublishToast(aid) {
+  const item = _actItems().find(i => i.id === aid);
+  if (!item) return '已发布';
+  const start = String(item.start_date || '').slice(0, 10);
+  const end = String(item.end_date || '').slice(0, 10);
+  if (item.state === 'upcoming') {
+    const n = Number(item.days_to_start) || 0;
+    const rel = n <= 0 ? '今天开始' : (n === 1 ? '明天开始' : `${n} 天后开始`);
+    return `已发布 · ${rel}（${start} 起），到时孩子端灵宠页顶部会出现横幅`;
+  }
+  if (item.state === 'ended') {
+    return `已发布，但活动日期（${start} ~ ${end}）已经过去，孩子端看不到横幅`;
+  }
+  return '已发布，孩子端灵宠页顶部会出现横幅';
 }
 
 // 家长端「测试抽奖」的演示转盘: 只转, 不落库。

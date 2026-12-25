@@ -922,13 +922,16 @@ class ActivityInfo(BaseModel):
     id: int
     title: str
     status: Literal["draft", "published", "archived"]
-    state: Literal["draft", "running", "ended", "archived"]
+    # upcoming = 已发布但还没到开始日期。跟 ended 分开: 家长看到自己刚
+    # 发布的活动标「已结束」, 会以为活动被莫名结束了 (然后反复点发布)。
+    state: Literal["draft", "upcoming", "running", "ended", "archived"]
     start_date: date
     end_date: date
     daily_limit: int
     total_limit: int
     prizes: list[ActivityPrize] = []
     days_left: int = 0
+    days_to_start: int = 0
     used_today: int = 0
     used_total: int = 0
     remaining_today: int = 0
@@ -944,6 +947,9 @@ class ActivitySaveRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     id: int | None = None
+    # live_edit = 家长明确在「修改配置」里改一个**正在进行的**活动。
+    # 不带这个标志就不许改 published —— 「保存草稿」不能顺手把线上活动改了。
+    live_edit: bool = False
     title: str = ""
     start_date: date | None = None
     end_date: date | None = None

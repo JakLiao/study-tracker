@@ -1256,3 +1256,230 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
     assert out["pwned"] is False, out
     # 卡片照常出来 (转义不能把卡片本身弄坏)
     assert out["gemCalls"] == 0, out
+
+
+# ====== 家长端「保存草稿 / 发布」的���标语义 ======
+#
+# 这组用例盯的是一个具体的坑: 表单历史上永远绑着"当前那条"活动, 家长点
+# 「保存草稿」时请求里带的也是那条 published 的 id —— 服务端就地改掉了它,
+# 起止日期/奖品全被换掉, 正在跑的活动当场就结束了 (家长看到的是"我的当前
+# 活动被直接结束了")。后来点「发布」又像没反应 (它本来就是 published 状态,
+# 再点是原地重发)。两个现象是同一个根因的两面。
+
+_ADMIN_HARNESS_HEAD = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s || '')
+  .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+w.el = (html) => {
+  const t = w.document.createElement('template');
+  t.innerHTML = html;
+  return t.content.firstElementChild;
+};
+const calls = [];
+let nextId = 42;
+w.api = async (method, path, body) => {
+  calls.push({ method, path, body: body === undefined ? null : body });
+  if (method === 'POST' && path === '/kid/activities/admin') return { id: nextId++, status: 'draft' };
+  return { id: 42, status: 'published' };
+};
+w.toast = (msg) => { (w.__toasts = w.__toasts || []).push(msg); };
+w.loadGemsPage = async () => {};
+w.confirmDialog = async () => true;
+w.eval(fs.readFileSync(jsPath, 'utf8')
+  + '\n;globalThis.__setActAdmin = (v) => { _actAdmin = v; };'
+  + '\n;globalThis.__resetTarget = () => { _actTarget = null; };');
+const root = w.document.getElementById('root');
+const wait = (ms) => new Promise(r => setTimeout(r, ms));
+const LIVE = {
+  id: 7, title: '线上活动', status: 'published', state: 'running',
+  start_date: '2026-12-25', end_date: '2026-12-31', daily_limit: 2, total_limit: 5,
+  prizes: [{ key: 'p1', label: '1 颗宝石', gems: 1, probability: 50 },
+           { key: 'p2', label: '2 颗宝石', gems: 2, probability: 50 }],
+  days_left: 6, days_to_start: 0, spin_count: 1, won_gems: 2,
+};
+const UPCOMING = Object.assign({}, LIVE, { id: 9, title: '圣诞奇遇转盘', state: 'upcoming',
+  start_date: '2026-12-26', end_date: '2026-12-26', days_left: 1, days_to_start: 1 });
+"""
+
+
+def _run_admin_harness(body: str) -> dict:
+    """跑一段家长端 activity.js 的 jsdom 脚本, 返回最后一行 JSON."""
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = _ADMIN_HARNESS_HEAD + body
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    return json.loads(res.stdout.strip().splitlines()[-1])
+
+
+def test_save_draft_does_not_touch_live_activity():
+    """点「保存草稿」不许改正在进行的活动.
+
+    线上活动 id=7 在列表里。表单默认是「新建活动」, 保存请求里就**不能**
+    带线上活动的 id —— 带了就是就地改它, 正在跑的活动当场结束。
+    """
+    out = _run_admin_harness(r"""
+(async () => {
+  const out = {};
+  w.__setActAdmin({ items: [LIVE] });
+  w.renderActivityAdmin(root);
+  root.querySelector('input[name="title"]').value = '新活动';
+  root.querySelector('#act-save').click();
+  await wait(50);
+  const saves = calls.filter(c => c.method === 'POST' && c.path === '/kid/activities/admin');
+  out.saveCount = saves.length;
+  out.savedBody = saves.length ? saves[0].body : null;
+  out.saveLabel = root.querySelector('#act-save').textContent.trim();
+  console.log(JSON.stringify(out));
+})();
+""")
+    assert out["saveCount"] == 1, out
+    body = out["savedBody"]
+    assert body.get("id") is None, f"保存草稿带了线上活动的 id: {body}"
+    assert not body.get("live_edit"), f"保存草稿声明了 live_edit: {body}"
+    assert body.get("title") == "新活动", out
+    assert out["saveLabel"] == "保存草稿", out
+
+
+def test_publish_new_activity_creates_its_own_row():
+    """点「发布」= 建一条新活动再发布它, 不改线上活动那条."""
+    out = _run_admin_harness(r"""
+(async () => {
+  const out = {};
+  w.__setActAdmin({ items: [LIVE] });
+  w.renderActivityAdmin(root);
+  root.querySelector('#act-publish').click();
+  await wait(80);
+  out.calls = calls.map(c => c.method + ' ' + c.path);
+  out.createBody = calls.length ? calls[0].body : null;
+  console.log(JSON.stringify(out));
+})();
+""")
+    assert out["calls"] == [
+        "POST /kid/activities/admin",
+        "POST /kid/activities/admin/42/publish",
+    ], out
+    assert out["createBody"].get("id") is None, out
+
+
+def test_publish_asks_before_replacing_running_activity():
+    """发布新活动会把正在进行的那个顶掉 —— 必须先说清楚."""
+    out = _run_admin_harness(r"""
+(async () => {
+  const out = {};
+  let asked = 0;
+  w.confirmDialog = async (opts) => { asked++; out.lead = opts.lead; return true; };
+  w.__setActAdmin({ items: [LIVE] });
+  w.renderActivityAdmin(root);
+  root.querySelector('#act-publish').click();
+  await wait(80);
+  out.asked = asked;
+  out.published = calls.some(c => c.path.endsWith('/publish'));
+  console.log(JSON.stringify(out));
+})();
+""")
+    assert out["asked"] == 1, out
+    assert "线上活动" in out["lead"], out
+    assert out["published"] is True, out
+
+
+def test_edit_config_button_is_what_touches_the_live_activity():
+    """只有点「修改配置」才允许就地改正在进行的活动 (显式带 live_edit)."""
+    out = _run_admin_harness(r"""
+(async () => {
+  const out = {};
+  w.__setActAdmin({ items: [LIVE] });
+  w.renderActivityAdmin(root);
+  root.querySelector('#act-edit-live').click();
+  const save = root.querySelector('#act-save');
+  out.saveLabel = save.textContent.trim();
+  out.hint = root.querySelector('.act-form__hint').textContent.trim();
+  save.click();
+  await wait(50);
+  out.savedBody = calls.length ? calls[0].body : null;
+  console.log(JSON.stringify(out));
+})();
+""")
+    assert out["saveLabel"] == "保存修改", out
+    assert "进行中" in out["hint"], out
+    body = out["savedBody"]
+    assert body.get("id") == 7, out
+    assert body.get("live_edit") is True, out
+
+
+def test_publish_after_saving_draft_publishes_that_draft():
+    """存完草稿再点「发布」= 发布刚才那条草稿, 不能再新建一条.
+
+    否则草稿会留一个孤儿, 而线上活动被顶掉 —— 家长点几次就多几条
+    「已归档」, 列表越用越乱。
+    """
+    out = _run_admin_harness(r"""
+(async () => {
+  const out = {};
+  w.__setActAdmin({ items: [] });
+  w.renderActivityAdmin(root);
+  root.querySelector('#act-save').click();
+  await wait(50);
+  root.querySelector('#act-publish').click();
+  await wait(80);
+  out.calls = calls.map(c => c.method + ' ' + c.path +
+    (c.body && c.body.id ? ' id=' + c.body.id : ''));
+  console.log(JSON.stringify(out));
+})();
+""")
+    assert out["calls"] == [
+        "POST /kid/activities/admin",
+        "POST /kid/activities/admin id=42",
+        "POST /kid/activities/admin/42/publish",
+    ], out
+
+
+def test_upcoming_activity_is_badged_as_not_started():
+    """还没到开始日期的活动标「未开始」, 不是「已结束」.
+
+    标成「已结束」会让家长以为活动被莫名结束了, 然后反复点「发布」。
+    """
+    out = _run_admin_harness(r"""
+(async () => {
+  const out = {};
+  w.__setActAdmin({ items: [UPCOMING] });
+  w.renderActivityAdmin(root);
+  out.badge = root.querySelector('.act-current .act-badge').textContent.trim();
+  out.when = root.querySelector('.act-current__when').textContent.trim();
+  console.log(JSON.stringify(out));
+})();
+""")
+    assert out["badge"] == "未开始", out
+    assert "明天开始" in out["when"], out
+
+
+def test_publish_toast_says_when_it_takes_effect():
+    """发布提示要说清"什么时候生效" —— 家长靠这句话判断发布成功没有."""
+    out = _run_admin_harness(r"""
+(async () => {
+  const out = {};
+  // 模拟刷新后的列表: 服务端判定这条活动是「未开始」
+  w.loadGemsPage = async () => {
+    w.__setActAdmin({ items: [Object.assign({}, UPCOMING, { id: 42 })] });
+  };
+  w.__setActAdmin({ items: [] });
+  w.renderActivityAdmin(root);
+  root.querySelector('#act-publish').click();
+  await wait(80);
+  out.toasts = w.__toasts || [];
+  console.log(JSON.stringify(out));
+})();
+""")
+    assert out["toasts"], out
+    last = out["toasts"][-1]
+    assert "已发布" in last, out
+    assert "明天开始" in last, out
