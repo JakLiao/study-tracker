@@ -571,11 +571,12 @@ const kicker = setInterval(() => {
   btn = box.querySelector('[data-act-spin]');
   btn.click();
   await new Promise(r => setTimeout(r, 400));
-  out.gemCallsForZero = gemCalls.length - gemsBefore;
   // 没中奖: 结果卡片上写一句「谢谢参与」(不再用 toast 打断孩子)
   const zeroCard = w.document.querySelector('.act-result');
   out.thanksCardShown = !!zeroCard && zeroCard.textContent.includes('谢谢参与');
   await confirmCard();
+  // 测量点必须在确认**之后** —— 确认之后才播的动画也算"没中奖就不该播"
+  out.gemCallsForZero = gemCalls.length - gemsBefore;
   await closeModal();
 
   // --- 请求失败 -> token 留着, 重试是同一次意图 ---
@@ -978,7 +979,8 @@ const jsPath = process.argv[2] || process.argv[1];
 const dom = new JSDOM('<!doctype html><html><body><div class="pet-body" id="box"></div></body></html>',
   { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
 const w = dom.window;
-w.escapeAttr = (s) => String(s || '');
+w.escapeAttr = (s) => String(s || '')  // 跟 app.js 里生产实现一致 (注意会把 0 吞掉)
+  .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 w.el = (html) => { const t = w.document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
 const gemCalls = [];
 const reloadCalls = [];
@@ -1045,3 +1047,212 @@ const kicker = setInterval(() => {
     # 点了确认 -> 播动画 (自动播放) 并刷新余额
     assert out["gemCalls"] == [{"n": 10, "autoPlay": True}], out
     assert out["reloadCalls"] == 1, out
+
+
+def test_kid_result_card_dismissal_keeps_reward_pending():
+    """点遮罩 / 按 Esc 关掉结果卡片 = 还没领: 不播动画, 卡片消失, 奖励留在待领取里.
+
+    这跟"点了确认才播"是对称的另一半语义 —— 孩子没确认就不能宣布这笔奖励,
+    宝石已经入账但还没宣布, 所以待领取记录要留着 (等 Task 3 的"先领再抽"用)。
+
+    另外守住「卡片开着时连点抽一次不会多发请求」: 弹层期间 _actSpinning
+    必须一直是 true, 否则连点就能多抽一次。
+    """
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body><div class="pet-body" id="box"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s || '')  // 跟 app.js 里生产实现一致 (注意会把 0 吞掉)
+  .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+w.el = (html) => { const t = w.document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
+const gemCalls = [];
+const spinCalls = [];
+let spinResp = {
+  prize: { index: 0, key: 'p1', label: '10 颗宝石', gems: 10 },
+  balance: 15, remaining_today: 1, remaining_total: 4, replayed: false,
+};
+w.api = async (method, path) => {
+  if (path === '/kid/activities') {
+    return { activity: { id: 1, title: '幸运转盘', state: 'running',
+      prizes: [{ key: 'p1', label: '10 颗宝石', gems: 10 }],
+      remaining_today: 1, remaining_total: 4 } };
+  }
+  if (method === 'POST' && path.endsWith('/spin')) { spinCalls.push(1); return spinResp; }
+  return {};
+};
+w.toast = () => {};
+w._playGemAnimation = (n, opts) => { gemCalls.push({ n, autoPlay: !!(opts && opts.autoPlay) }); return Promise.resolve(); };
+w.eval(fs.readFileSync(jsPath, 'utf8')
+  + '\n;globalThis.__setActKid = (v) => { _actKid = v; };');
+const box = w.document.getElementById('box');
+const out = {};
+const kicker = setInterval(() => {
+  const wl = w.document.querySelector('.act-kid .act-wheel');
+  if (wl) wl.dispatchEvent(new w.Event('transitionend'));
+}, 5);
+const wait = (ms) => new Promise(r => setTimeout(r, ms));
+(async () => {
+  w.__setActKid({ activity: { id: 1, title: '幸运转盘', state: 'running',
+    prizes: [{ key: 'p1', label: '10 颗宝石', gems: 10 }],
+    remaining_today: 1, remaining_total: 4 } });
+  w.renderActivityKid(box);
+  box.querySelector('[data-act-spin]').click();
+  await wait(500);
+  // 卡片开着的时候连点「抽一次」-> 不能再多发一次 /spin
+  for (let i = 0; i < 5; i++) {
+    const b = box.querySelector('[data-act-spin]');
+    if (b) b.click();
+  }
+  await wait(300);
+  out.spinCallsAfterSpam = spinCalls.length;
+  out.cardStillOpen = !!w.document.querySelector('.act-result');
+
+  // --- 按 Esc 关掉卡片 = 还没领 ---
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' }));
+  await wait(200);
+  out.gemCallsAfterEsc = gemCalls.length;
+  out.cardGoneAfterEsc = !w.document.querySelector('.act-result');
+  out.pendingAfterEsc = w._actReadPending();
+
+  // --- 第二次抽奖 -> 点遮罩关掉卡片 = 也没领 ---
+  box.querySelector('[data-act-spin]').click();
+  await wait(500);
+  out.cardOpenAgain = !!w.document.querySelector('.act-result');
+  const overlay = w.document.querySelector('.act-result-overlay');
+  if (overlay) overlay.click();
+  await wait(200);
+  out.gemCallsAfterOverlay = gemCalls.length;
+  out.cardGoneAfterOverlay = !w.document.querySelector('.act-result');
+  out.pendingAfterOverlay = w._actReadPending();
+
+  // --- 第三次抽奖: 没中奖 -> 点了「好的」也不播动画 ---
+  spinResp = { prize: { index: 0, key: 'p2', label: '多谢参与', gems: 0 },
+    balance: 15, remaining_today: 1, remaining_total: 4, replayed: false };
+  box.querySelector('[data-act-spin]').click();
+  await wait(500);
+  const okBtn = w.document.querySelector('[data-act-result-ok]');
+  out.zeroConfirmBtn = !!okBtn;
+  if (okBtn) okBtn.click();
+  await wait(200);
+  out.gemCallsAfterZeroConfirm = gemCalls.length;
+  out.spinCallsTotal = spinCalls.length;
+  clearInterval(kicker);
+  console.log(JSON.stringify(out));
+})();
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    # 卡片开着的时候连点 -> 只发一次请求 (不能多抽一次)
+    assert out["spinCallsAfterSpam"] == 1, out
+    assert out["cardStillOpen"] is True, out
+    # 按 Esc 关卡片: 不播动画, 卡片消失, 奖励留在待领取里
+    assert out["gemCallsAfterEsc"] == 0, out
+    assert out["cardGoneAfterEsc"] is True, out
+    assert out["pendingAfterEsc"] is not None, out
+    assert out["pendingAfterEsc"]["gems"] == 10, out
+    # 点遮罩关卡片: 同样不播动画, 卡片消失
+    assert out["cardOpenAgain"] is True, out
+    assert out["gemCallsAfterOverlay"] == 0, out
+    assert out["cardGoneAfterOverlay"] is True, out
+    assert out["pendingAfterOverlay"] is not None, out
+    assert out["pendingAfterOverlay"]["gems"] == 10, out
+    # 没中奖就算点了确认也不播动画 (0 宝石的庆祝动画没有意义)
+    assert out["zeroConfirmBtn"] is True, out
+    assert out["gemCallsAfterZeroConfirm"] == 0, out
+    # 三轮抽奖 -> 只发三次请求
+    assert out["spinCallsTotal"] == 3, out
+
+
+def test_kid_prize_label_is_rendered_as_text_not_markup():
+    """服务端返回的奖品名可能带尖括号 —— 必须当纯文本渲染, 不能解析成元素."""
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body><div class="pet-body" id="box"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s || '')  // 跟 app.js 里生产实现一致 (注意会把 0 吞掉)
+  .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+w.el = (html) => { const t = w.document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
+// 恶意奖品名: 转义了就是一段纯文本, 没转义就会被解析成真元素
+const EVIL = '<img src=x onerror="window.__pwned=1">';
+const gemCalls = [];
+let spinResp = {
+  prize: { index: 0, key: 'p1', label: EVIL, gems: 10 },
+  balance: 15, remaining_today: 1, remaining_total: 4, replayed: false,
+};
+w.api = async (method, path) => {
+  if (path === '/kid/activities') {
+    return { activity: { id: 1, title: '幸运转盘', state: 'running',
+      prizes: [{ key: 'p1', label: EVIL, gems: 10 }],
+      remaining_today: 1, remaining_total: 4 } };
+  }
+  if (method === 'POST' && path.endsWith('/spin')) return spinResp;
+  return {};
+};
+w.toast = () => {};
+w._playGemAnimation = (n, opts) => { gemCalls.push({ n, autoPlay: !!(opts && opts.autoPlay) }); return Promise.resolve(); };
+w.eval(fs.readFileSync(jsPath, 'utf8')
+  + '\n;globalThis.__setActKid = (v) => { _actKid = v; };');
+const box = w.document.getElementById('box');
+const out = {};
+const kicker = setInterval(() => {
+  const wl = w.document.querySelector('.act-kid .act-wheel');
+  if (wl) wl.dispatchEvent(new w.Event('transitionend'));
+}, 5);
+const wait = (ms) => new Promise(r => setTimeout(r, ms));
+(async () => {
+  w.__setActKid({ activity: { id: 1, title: '幸运转盘', state: 'running',
+    prizes: [{ key: 'p1', label: EVIL, gems: 10 }],
+    remaining_today: 1, remaining_total: 4 } });
+  w.renderActivityKid(box);
+  box.querySelector('[data-act-spin]').click();
+  await wait(500);
+  // 转盘上的奖品名 (扇区文字)
+  const sectorText = w.document.querySelector('.act-sector-text');
+  out.sectorLabelText = sectorText ? sectorText.textContent : '';
+  // 结果卡片上的奖品名 (服务端 spin 返回的)
+  const cardLabel = w.document.querySelector('.act-result__label');
+  out.cardLabelText = cardLabel ? cardLabel.textContent : '';
+  // 断 DOM 结构, 不只断字符串里有没有尖括号
+  out.imgElements = w.document.querySelectorAll('img').length;
+  out.scriptElements = w.document.querySelectorAll('script').length;
+  out.eventAttrElements = w.document.querySelectorAll('[onerror],[onload],[onclick]').length;
+  out.pwned = !!w.__pwned;
+  out.gemCalls = gemCalls.length;
+  clearInterval(kicker);
+  console.log(JSON.stringify(out));
+})();
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    evil = '<img src=x onerror="window.__pwned=1">'
+    # 奖品名要原样显示成文本 (孩子看到的就是这串字符, 不是空白)
+    assert out["sectorLabelText"] == evil, out
+    # 卡片上奖品名后面还跟着宝石数 ("· 10 颗宝石"), 名字本身仍要原样
+    assert out["cardLabelText"].startswith(evil), out
+    # 关键: 尖括号没有被解析成元素
+    assert out["imgElements"] == 0, out
+    assert out["scriptElements"] == 0, out
+    assert out["eventAttrElements"] == 0, out
+    assert out["pwned"] is False, out
+    # 卡片照常出来 (转义不能把卡片本身弄坏)
+    assert out["gemCalls"] == 0, out
