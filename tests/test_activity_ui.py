@@ -834,3 +834,6 @@ def test_christmas_css_must_not_override_sector_fill():
     body = re.sub(r"/\*[\s\S]*?\*/", "", css)
     assert not re.search(r"\.act-sector\s*\{[^}]*fill\s*:", body), body
     assert not re.search(r"\.act-sector\.is-active\s*\{[^}]*fill\s*:", body), body
+    # 文字色同样只能由内联 fill 决定 —— .act-sector-text 后面是 "-text",
+    # 上面的正则要求紧跟 "{", 抓不到它, 得单独加一条。
+    assert not re.search(r"\.act-sector-text\s*\{[^}]*fill\s*:", body), body
