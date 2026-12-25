@@ -27,6 +27,7 @@ MAX_PRIZES = 12
 DAILY_LIMIT_MAX = 100
 TOTAL_LIMIT_MAX = 1000
 TITLE_MAX = 20
+KEY_MAX = 24
 
 
 def _now() -> datetime:
@@ -51,6 +52,8 @@ def validate_prizes(prizes: Any) -> list[dict[str, Any]]:
         label = str(raw.get("label") or "").strip()
         if not key:
             raise ActivityConfigInvalidError(f"第 {i + 1} 个奖品缺少标识")
+        if len(key) > KEY_MAX:
+            raise ActivityConfigInvalidError(f"第 {i + 1} 个奖品标识不能超过 {KEY_MAX} 个字符")
         if key in seen:
             raise ActivityConfigInvalidError(f"奖品标识重复: {key}")
         seen.add(key)

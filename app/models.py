@@ -910,10 +910,12 @@ class ShopBuyResponse(BaseModel):
 
 
 class ActivityPrize(BaseModel):
-    key: Annotated[str, Field(min_length=1, max_length=24)]
-    label: Annotated[str, Field(min_length=1, max_length=12)]
-    gems: Annotated[int, Field(ge=0, le=999)]
-    probability: Annotated[int, Field(ge=0, le=100)]
+    model_config = ConfigDict(extra="ignore")
+
+    key: str = ""
+    label: str = ""
+    gems: int = 0
+    probability: int = 0
 
 
 class ActivityInfo(BaseModel):
@@ -942,12 +944,12 @@ class ActivitySaveRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     id: int | None = None
-    title: Annotated[str, Field(min_length=1, max_length=20)]
-    start_date: date
-    end_date: date
-    daily_limit: Annotated[int, Field(ge=1, le=100)]
-    total_limit: Annotated[int, Field(ge=1, le=1000)]
-    prizes: list[ActivityPrize]
+    title: str = ""
+    start_date: date | None = None
+    end_date: date | None = None
+    daily_limit: int = 0
+    total_limit: int = 0
+    prizes: list[ActivityPrize] = []
 
 
 class ActivitySaveResponse(BaseModel):

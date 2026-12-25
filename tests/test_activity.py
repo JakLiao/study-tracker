@@ -22,6 +22,13 @@ def _prizes(total: int = 100, count: int = 2) -> list[dict]:
     return out
 
 
+def _prizes_with(index: int = 0, **over) -> list[dict]:
+    """改第 index 个奖品的字段, 其余保持默认."""
+    prizes = _prizes()
+    prizes[index].update(over)
+    return prizes
+
+
 def _payload(**over) -> dict:
     body = {
         "title": "幸运转盘",
@@ -76,3 +83,49 @@ def test_list_activities_returns_saved_item(app_client):
     assert items[0]["title"] == "幸运转盘"
     assert items[0]["state"] == "draft"
     assert items[0]["prizes"][0]["key"] == "p1"
+
+
+def test_save_activity_rejects_daily_limit_too_high(app_client):
+    r = app_client.post("/api/kid/activities/admin", json=_payload(daily_limit=101))
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4036"
+    assert "1~100" in r.json()["error"]["message"]
+
+
+def test_save_activity_rejects_gems_out_of_range(app_client):
+    r = app_client.post(
+        "/api/kid/activities/admin",
+        json=_payload(prizes=_prizes_with(gems=1000)),
+    )
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4036"
+    assert "0~999" in r.json()["error"]["message"]
+
+
+def test_save_activity_rejects_label_too_long(app_client):
+    r = app_client.post(
+        "/api/kid/activities/admin",
+        json=_payload(prizes=_prizes_with(label="一" * 13)),
+    )
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4036"
+    assert "1~12" in r.json()["error"]["message"]
+
+
+def test_save_activity_rejects_probability_out_of_range(app_client):
+    r = app_client.post(
+        "/api/kid/activities/admin",
+        json=_payload(prizes=_prizes_with(probability=101)),
+    )
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4036"
+    assert "0~100" in r.json()["error"]["message"]
+
+
+def test_save_activity_rejects_key_too_long(app_client):
+    r = app_client.post(
+        "/api/kid/activities/admin",
+        json=_payload(prizes=_prizes_with(key="k" * 25)),
+    )
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4036"
