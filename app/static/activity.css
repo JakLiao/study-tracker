@@ -65,16 +65,30 @@
 
 .act-wheel-wrap { position: relative; width: min(320px, 82vw); margin: 0 auto; }
 .act-wheel { width: 100%; display: block; transition: transform 3.6s cubic-bezier(0.17, 0.67, 0.12, 1); }
-.act-sector { fill: #fdf3dd; stroke: #e8dcc2; stroke-width: 1; }
-.act-sector.is-active { fill: #ffe1a8; }
-.act-sector-text { fill: #6b5340; font-weight: 600; }
-.act-wheel__rim { fill: none; stroke: #e0cfa6; stroke-width: 3; }
-.act-wheel__hub { fill: #fff; stroke: #e0cfa6; stroke-width: 2; }
+/* 圣诞主题: 扇区颜色由 SVG 内联 fill 给出 (CSS 的 fill 会盖掉属性值),
+   这里只负责描边、轮毂、指针这些装饰。 */
+.act-sector { stroke: #fffdf8; stroke-width: 1.2; }
+.act-sector.is-active { stroke-width: 2.5; filter: brightness(1.06); }
+.act-sector-text { font-weight: 700; }
+.act-wheel__rim { fill: none; stroke: #d4af37; stroke-width: 4; }
+.act-wheel__outer { fill: none; stroke: #c62828; stroke-width: 1.5; stroke-dasharray: 3 4; }
+.act-wheel__hub { fill: #b71c1c; stroke: #d4af37; stroke-width: 3; }
+.act-wheel__hub-dot { fill: #fffdf8; }
 .act-pointer {
   position: absolute; top: -6px; left: 50%; transform: translateX(-50%);
   border-left: 9px solid transparent; border-right: 9px solid transparent;
-  border-top: 18px solid #e8a33d;
+  border-top: 18px solid #d4af37;
 }
+/* 雪花用内联 SVG 背景图 —— emoji 在缺字体的系统上会变成方块 */
+.act-snow {
+  position: absolute; width: 14px; height: 14px; pointer-events: none;
+  background: no-repeat center/contain
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b7d4e8' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M12 2v20M2 12h20M5 5l14 14M19 5L5 19'/%3E%3C/svg%3E");
+}
+.act-snow--1 { top: 2px; left: 10px; }
+.act-snow--2 { top: 26px; right: 12px; }
+.act-snow--3 { bottom: 2px; left: 26px; }
+.act-snow--4 { bottom: 20px; right: 26px; }
 .act-spin-btn { display: block; margin: 16px auto 8px; }
 .act-empty { text-align: center; padding: 40px 0; }
 .act-overlay {

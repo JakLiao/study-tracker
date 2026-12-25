@@ -780,3 +780,57 @@ w.eval(fs.readFileSync(petPath, 'utf8') + '\n' + fs.readFileSync(actPath, 'utf8'
     assert out["paneHasWheel"] is True, out
     # 中奖后余额基线 = 抽奖响应里的余额 (不是旧基线)
     assert out["gemSeenAfterWin"] == "22", out
+
+
+def test_christmas_wheel_uses_multi_color_palette():
+    """转盘是圣诞主题: 四色循环 + 深浅底自动配文字色 + 中奖格高亮."""
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body><div id="box"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s || '');
+w.el = (html) => { const t = w.document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
+w.eval(fs.readFileSync(jsPath, 'utf8'));
+const prizes = [
+  { key: 'p1', label: '20 颗宝石', gems: 20 },
+  { key: 'p2', label: '10 颗宝石', gems: 10 },
+  { key: 'p3', label: '5 颗宝石', gems: 5 },
+  { key: 'p4', label: '多谢参与', gems: 0 },
+];
+const box = w.document.getElementById('box');
+box.innerHTML = w._actWheelSvgHtml(prizes, 1);
+console.log(JSON.stringify({
+  sectors: [...box.querySelectorAll('.act-sector')].map(p => p.getAttribute('fill')),
+  texts: [...box.querySelectorAll('.act-sector-text')].map(t => t.getAttribute('fill')),
+  active: box.querySelectorAll('.act-sector.is-active').length,
+  outer: !!box.querySelector('.act-wheel__outer'),
+  hubDot: !!box.querySelector('.act-wheel__hub-dot'),
+  snow: box.querySelectorAll('.act-snow').length,
+}));
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out["sectors"] == ["#c62828", "#1b5e20", "#d4af37", "#f7f4ea"], out
+    # 深色底 (红/绿) 白字, 浅色底 (金/雪白) 深棕字
+    assert out["texts"] == ["#fffdf8", "#fffdf8", "#4a2f1d", "#4a2f1d"], out
+    assert out["active"] == 1, out
+    assert out["outer"] is True and out["hubDot"] is True, out
+    assert out["snow"] == 4, out
+
+
+def test_christmas_css_must_not_override_sector_fill():
+    """CSS 的 fill 会盖掉 SVG 的 fill 属性 —— 扇区颜色只能由内联属性决定."""
+    css = (ROOT / "app/static/activity.css").read_text(encoding="utf-8")
+    body = re.sub(r"/\*[\s\S]*?\*/", "", css)
+    assert not re.search(r"\.act-sector\s*\{[^}]*fill\s*:", body), body
+    assert not re.search(r"\.act-sector\.is-active\s*\{[^}]*fill\s*:", body), body

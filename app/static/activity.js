@@ -6,6 +6,25 @@
 // 2. **转盘角度只增不减.** 每次都比上次多转至少一整圈, 避免倒转。
 const ACT_ASSET = '/static/assets';
 
+// ====== 圣诞主题 ======
+//
+// 扇区按奖品下标循环取四色: 圣红 / 圣绿 / 鎏金 / 雪白。
+// 配色写在这里而不是 CSS —— 扇区是 SVG path, 每档颜色不同,
+// CSS 只能靠 nth-child 硬编, 换个奖品数量就全乱。
+const ACT_CHRISTMAS = ['#c62828', '#1b5e20', '#d4af37', '#f7f4ea'];
+
+// 文字颜色按底色亮度自动选: 深色扇区白字, 浅色扇区深棕字。
+// 不按档位写死映射 —— 调色板换了这里不用跟着改。
+function _actSectorTextColor(fill) {
+  const hex = String(fill || '').replace('#', '');
+  if (hex.length !== 6) return '#fffdf8';
+  const r = parseInt(hex.slice(0, 2), 16);
+  const g = parseInt(hex.slice(2, 4), 16);
+  const b = parseInt(hex.slice(4, 6), 16);
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.6 ? '#4a2f1d' : '#fffdf8';
+}
+
 let _actAdmin = null;      // 家长端活动列表
 let _actKid = null;        // 孩子端活动
 let _actWheelTurns = 0;    // 转盘累计角度 (度)
@@ -385,6 +404,9 @@ function _actPlayDemo(index, prizes) {
 //   不翻: rot = mid - 90, tx = +textR  -> local +x 指向 mid 射线, 往外挪
 //   翻面: rot = mid + 90, tx = -textR  -> local -x 指向 mid 射线, 往外挪
 // 底半圈 (90~270) 用翻面, 保证字是正着的, 不会倒着读。
+//
+// 扇区颜色用内联 fill 属性: CSS 里的 fill 会盖掉 SVG 属性, 写在 CSS 里
+// 就只能靠 nth-child 硬编, 奖品数量一变全乱。
 function _actWheelSvgHtml(prizes, activeIndex) {
   const list = prizes || [];
   const n = list.length;
@@ -401,15 +423,16 @@ function _actWheelSvgHtml(prizes, activeIndex) {
     const [x2, y2] = _actPolar(cx, cy, r, a2);
     const mid = (i + 0.5) * seg;
     const active = i === activeIndex;
+    const fill = ACT_CHRISTMAS[i % ACT_CHRISTMAS.length];
     paths += `
       <path d="M ${cx} ${cy} L ${x1.toFixed(2)} ${y1.toFixed(2)} `
         + `A ${r} ${r} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z" `
-        + `class="act-sector${active ? ' is-active' : ''}" />`;
+        + `fill="${fill}" class="act-sector${active ? ' is-active' : ''}" />`;
     const flip = mid > 90 && mid < 270;
     const rot = flip ? mid + 90 : mid - 90;
     const tx = flip ? -textR : textR;
     texts += `
-      <text x="${cx}" y="${cy}" class="act-sector-text"
+      <text x="${cx}" y="${cy}" class="act-sector-text" fill="${_actSectorTextColor(fill)}"
             font-size="${font}" text-anchor="middle" dominant-baseline="middle"
             transform="rotate(${rot.toFixed(2)} ${cx} ${cy}) translate(${tx} 0)">`
         + `${escapeAttr(p.label || '')}</text>`;
@@ -417,12 +440,18 @@ function _actWheelSvgHtml(prizes, activeIndex) {
   return `
     <div class="act-wheel-wrap">
       <svg class="act-wheel" viewBox="0 0 200 200" role="img" aria-label="幸运转盘">
+        <circle cx="100" cy="100" r="97" class="act-wheel__outer"></circle>
         <circle cx="100" cy="100" r="${r}" class="act-wheel__rim"></circle>
         ${paths}
         ${texts}
         <circle cx="100" cy="100" r="14" class="act-wheel__hub"></circle>
+        <circle cx="100" cy="100" r="4" class="act-wheel__hub-dot"></circle>
       </svg>
       <span class="act-pointer" aria-hidden="true"></span>
+      <span class="act-snow act-snow--1" aria-hidden="true"></span>
+      <span class="act-snow act-snow--2" aria-hidden="true"></span>
+      <span class="act-snow act-snow--3" aria-hidden="true"></span>
+      <span class="act-snow act-snow--4" aria-hidden="true"></span>
     </div>`;
 }
 
