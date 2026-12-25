@@ -145,7 +145,7 @@ const jsPath = process.argv[2] || process.argv[1];
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>',
   { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
 const w = dom.window;
-w.escapeAttr = (s) => String(s == null ? '' : s)
+w.escapeAttr = (s) => String(s || '')  // 跟 app.js 里生产实现一致 (注意会把 0 吞掉)
   .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 w.el = (html) => {
   const t = w.document.createElement('template');
@@ -230,7 +230,7 @@ const jsPath = process.argv[2] || process.argv[1];
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>',
   { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
 const w = dom.window;
-w.escapeAttr = (s) => String(s == null ? '' : s)
+w.escapeAttr = (s) => String(s || '')  // 跟 app.js 里生产实现一致 (注意会把 0 吞掉)
   .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 w.eval(fs.readFileSync(jsPath, 'utf8'));
 const root = w.document.getElementById('root');
@@ -312,7 +312,7 @@ const jsPath = process.argv[2] || process.argv[1];
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>',
   { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
 const w = dom.window;
-w.escapeAttr = (s) => String(s == null ? '' : s)
+w.escapeAttr = (s) => String(s || '')  // 跟 app.js 里生产实现一致 (注意会把 0 吞掉)
   .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 w.el = (html) => {
   const t = w.document.createElement('template');
@@ -381,7 +381,7 @@ const jsPath = process.argv[2] || process.argv[1];
 const dom = new JSDOM('<!doctype html><html><body><div id="box"></div></body></html>',
   { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
 const w = dom.window;
-w.escapeAttr = (s) => String(s == null ? '' : s)
+w.escapeAttr = (s) => String(s || '')  // 跟 app.js 里生产实现一致 (注意会把 0 吞掉)
   .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 // 关键: activity.js 里的 `let _actKid` 是**全局词法绑定**, 不是 window 属性。
 // 直接 w._actKid = ... 改不到它, 必须从同一个 realm 内部赋值。
@@ -449,7 +449,7 @@ const jsPath = process.argv[2] || process.argv[1];
 const dom = new JSDOM('<!doctype html><html><body><div class="pet-body" id="box"></div></body></html>',
   { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
 const w = dom.window;
-w.escapeAttr = (s) => String(s == null ? '' : s)
+w.escapeAttr = (s) => String(s || '')  // 跟 app.js 里生产实现一致 (注意会把 0 吞掉)
   .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 w.el = (html) => {
   const t = w.document.createElement('template');
@@ -630,6 +630,15 @@ const kicker = setInterval(() => {
   out.tokenAfterDefinitiveReject = spins()[spins().length - 1].body.client_token !== rejectedToken;
   await closeModal();
 
+  // --- 剩余次数归零要显示 0 ---
+  // app.js 的 escapeAttr 是 String(s || ''), 直接把数字 0 传进去会被吞成空串,
+  // 界面就变成"今日还可抽  次"。
+  w.__setActKid({ activity: Object.assign(activity(), { remaining_today: 0 }) });
+  w.renderActivityKid(box);
+  out.metaZero = box.querySelector('.act-kid__meta').textContent.replace(/\s+/g, ' ').trim();
+  w.__setActKid({ activity: activity() });
+  w.renderActivityKid(box);
+
   clearInterval(kicker);
   console.log(JSON.stringify(out));
 })();
@@ -677,6 +686,8 @@ const kicker = setInterval(() => {
     # 服务端明确拒绝 (4xxx) -> 提示错误, 且下次换新 token (不能卡死在同一个错上)
     assert out["rejectToast"] is True, out
     assert out["tokenAfterDefinitiveReject"] is True, out
+    # 剩余 0 次要显示成 0, 不能因为 escapeAttr 把 0 当 falsy 吞掉
+    assert "今日还可抽 0 次" in out["metaZero"], out
 
 
 def test_pet_page_switch_to_activity_refetches():
@@ -691,7 +702,7 @@ const [petPath, actPath] = process.argv.slice(-2);
 const dom = new JSDOM('<!doctype html><html><body><div id="view-pet"></div></body></html>',
   { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
 const w = dom.window;
-w.escapeAttr = (s) => String(s == null ? '' : s)
+w.escapeAttr = (s) => String(s || '')  // 跟 app.js 里生产实现一致 (注意会把 0 吞掉)
   .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 w.el = (html) => {
   const t = w.document.createElement('template');

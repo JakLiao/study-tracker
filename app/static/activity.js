@@ -464,7 +464,7 @@ function renderActivityKid(box) {
     <div class="act-kid">
       <div class="act-wheel-stage">${_actWheelSvgHtml(prizes, -1)}</div>
       <p class="act-kid__meta">
-        今日还可抽 <b>${escapeAttr(left)}</b> 次 · 本次活动共 <b>${escapeAttr(a.remaining_total)}</b> 次
+        今日还可抽 <b>${escapeAttr(String(left))}</b> 次 · 本次活动共 <b>${escapeAttr(String(a.remaining_total))}</b> 次
       </p>
       <button type="button" class="primary act-spin-btn" data-act-spin="1"
         ${left > 0 ? '' : 'disabled'}>${left > 0 ? '抽一次' : '次数已用完'}</button>
@@ -631,7 +631,7 @@ async function _actRefreshKid() {
   const left = Math.min(a.remaining_today, a.remaining_total);
   const meta = box.querySelector('.act-kid__meta');
   if (meta) {
-    meta.innerHTML = `今日还可抽 <b>${escapeAttr(left)}</b> 次 · 本次活动共 <b>${escapeAttr(a.remaining_total)}</b> 次`;
+    meta.innerHTML = `今日还可抽 <b>${escapeAttr(String(left))}</b> 次 · 本次活动共 <b>${escapeAttr(String(a.remaining_total))}</b> 次`;
   }
   const btn = box.querySelector('[data-act-spin]');
   if (btn) {
