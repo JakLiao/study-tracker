@@ -11,6 +11,7 @@ let _actKid = null;        // 孩子端活动
 let _actWheelTurns = 0;    // 转盘累计角度 (度)
 let _actSpinning = false;
 let _actSpinToken = null;  // 一次抽奖意图的幂等键 (请求发出后响应丢了要靠它重试)
+let _actSpinActivityId = null;  // 这个 token 是给哪个活动用的 —— token 全局唯一, 换活动必须换
 
 // ====== 概率与校验 ======
 
@@ -485,10 +486,6 @@ function renderActivityKid(box) {
 async function _actSpin(btn) {
   if (_actSpinning) return;
   const host = btn ? btn.closest('.pet-body') : null;
-  // 一次抽奖意图 = 一个 token。请求发出后响应要是丢了 (断网 / 代理超时),
-  // 重试必须带同一个 token —— 服务端才会把它当成同一次 (replayed),
-  // 而不是多抽一次、多发一份奖品。拿到确定响应后才换新的 token。
-  if (!_actSpinToken) _actSpinToken = _actNewToken();
   _actSpinning = true;
   if (btn) btn.disabled = true;
 
@@ -513,6 +510,14 @@ async function _actSpin(btn) {
   const liveBtn = host ? host.querySelector('[data-act-spin]') : null;
   if (liveBtn) liveBtn.disabled = true;
 
+  // 一次抽奖意图 = 一个 token。请求发出后响应要是丢了 (断网 / 代理超时),
+  // 重试必须带同一个 token —— 服务端才会把它当成同一次 (replayed),
+  // 而不是多抽一次、多发一份奖品。token 全局唯一, 所以换活动也要换 token。
+  if (!_actSpinToken || _actSpinActivityId !== a.id) {
+    _actSpinToken = _actNewToken();
+    _actSpinActivityId = a.id;
+  }
+
   let body;
   try {
     body = await api('POST', `/kid/activities/${a.id}/spin`, {
@@ -520,14 +525,24 @@ async function _actSpin(btn) {
     });
   } catch (e) {
     toast(e.message);
+    // api() 把非 2xx 统一抛成 "[CODE] message": 4xxx 是服务端明确拒绝
+    // (次数用完 / 活动结束 / 凭证无效), 这次意图作废, 留着 token 只会一遍遍
+    // 报同一个错; 没有码 (断网) 或 5xxx 可能是"已落库但响应丢了", 保留 token
+    // 让重试走幂等重放。
+    const code = _actErrorCode(e);
+    if (code && code[0] !== '5') {
+      _actSpinToken = null;
+      _actSpinActivityId = null;
+    }
     _actSpinning = false;
     if (liveBtn) liveBtn.disabled = false;
     if (btn && btn.isConnected) btn.disabled = false;
     await _actRefreshKid();
-    return;   // token 留着 —— 下一次点还是同一次意图
+    return;
   }
   // 拿到确定响应了: 这次意图结束, 下次点换新的 token
   _actSpinToken = null;
+  _actSpinActivityId = null;
 
   const prize = body.prize || {};
   const index = Number(prize.index) || 0;
@@ -569,6 +584,12 @@ async function _actSpin(btn) {
   if (typeof _reloadPetData === 'function') {
     try { await _reloadPetData(); } catch (e) { /* 刷新失败别把中奖说成失败 */ }
   }
+}
+
+// 从 api() 抛出的 "[CODE] message" 里取错误码; 取不到 (断网) 返回空串。
+function _actErrorCode(err) {
+  const m = /^\[(\d{4})\]/.exec((err && err.message) || '');
+  return m ? m[1] : '';
 }
 
 // 奖品列表的指纹 —— 抽奖前同步一次, 变了才重画转盘。

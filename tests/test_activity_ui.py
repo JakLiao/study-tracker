@@ -461,6 +461,7 @@ const toasts = [];
 const gemCalls = [];
 let spinResp = null;
 let spinFails = false;
+let spinRejectCode = '';
 let spinDelayMs = 0;
 let prizes = [
   { key: 'p1', label: '10 颗宝石', gems: 10, probability: 50 },
@@ -476,6 +477,7 @@ w.api = async (method, path, body) => {
   if (path === '/kid/activities') return { activity: activity() };
   if (method === 'POST' && path.endsWith('/spin')) {
     if (spinFails) throw new Error('网络断了');
+    if (spinRejectCode) throw new Error(`[${spinRejectCode}] 抽奖凭证无效`);
     if (spinDelayMs) await new Promise(r => setTimeout(r, spinDelayMs));
     return spinResp;
   }
@@ -610,6 +612,24 @@ const kicker = setInterval(() => {
   out.sectorsAfterPrizeEdit = box.querySelectorAll('.act-sector').length;
   await closeModal();
 
+  // --- 服务端明确拒绝 (4xxx) -> 这次意图作废, 下次必须换新 token ---
+  // 典型场景: 上一次抽奖已落库但响应丢了, 家长随后换了新活动 ->
+  // 旧 token 被服务端以 4036 拒绝。留着它会导致之后每次点都报同一个错。
+  spinRejectCode = '4036';
+  btn = box.querySelector('[data-act-spin]');
+  btn.click();
+  await new Promise(r => setTimeout(r, 400));
+  out.rejectToast = toasts.some(t => t.includes('抽奖凭证无效'));
+  const rejectedToken = spins()[spins().length - 1].body.client_token;
+  spinRejectCode = '';
+  spinResp = { prize: { index: 0, key: 'p1', label: '10 颗宝石', gems: 10 },
+    balance: 32, remaining_today: 0, remaining_total: 3, replayed: false };
+  btn = box.querySelector('[data-act-spin]');
+  btn.click();
+  await new Promise(r => setTimeout(r, 400));
+  out.tokenAfterDefinitiveReject = spins()[spins().length - 1].body.client_token !== rejectedToken;
+  await closeModal();
+
   clearInterval(kicker);
   console.log(JSON.stringify(out));
 })();
@@ -654,6 +674,9 @@ const kicker = setInterval(() => {
     assert out["liveWheelDeg"] == out["wheelTurns"], out
     # 家长改了奖品 -> 转盘要按新的列表重画 (跟服务端的下标对得上)
     assert out["sectorsAfterPrizeEdit"] == 3, out
+    # 服务端明确拒绝 (4xxx) -> 提示错误, 且下次换新 token (不能卡死在同一个错上)
+    assert out["rejectToast"] is True, out
+    assert out["tokenAfterDefinitiveReject"] is True, out
 
 
 def test_pet_page_switch_to_activity_refetches():
