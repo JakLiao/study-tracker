@@ -145,7 +145,9 @@ function _actSectorTextColor(fill) {
 // rotate(rot) 绕圆心转, 之后 local +x 指向屏幕 90+rot 度; tx 沿 local x 挪。
 //   不翻: rot = mid - 90, tx = +textR  -> local +x 指向 mid 射线, 往外挪
 //   翻面: rot = mid + 90, tx = -textR  -> local -x 指向 mid 射线, 往外挪
-// 底半圈 (90~270) 用翻面, 保证字是正着的, 不会倒着读。
+// 左半圈 (mid > 180) 用翻面, 让字朝圆心方向排 —— 这样字才是正着读的;
+// 右半圈不翻, 字朝外排。判据是左右半圈不是上下半圈: 底半圈的右档
+// (mid 90~180) 朝外排才正立, 翻了反而倒。
 //
 // 扇区颜色用内联 fill 属性: CSS 里的 fill 会盖掉 SVG 属性, 写在 CSS 里
 // 就只能靠 nth-child 硬编, 奖品数量一变全乱。
@@ -170,7 +172,11 @@ function _actWheelSvgHtml(prizes, activeIndex) {
       <path d="M ${cx} ${cy} L ${x1.toFixed(2)} ${y1.toFixed(2)} `
         + `A ${r} ${r} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z" `
         + `fill="${fill}" class="act-sector${active ? ' is-active' : ''}" />`;
-    const flip = mid > 90 && mid < 270;
+    // 翻面只看左右半圈, 不看上下半圈。
+    // 左半圈 (mid > 180) 的字改成朝圆心方向排, 否则会像照镜子一样倒着读;
+    // 右半圈朝外排就是正的。拿"底半圈"当判据是错的 ——
+    // 底半圈的右档 (mid 90~180) 朝外排才正立, 翻了反而倒。
+    const flip = mid > 180;
     const rot = flip ? mid + 90 : mid - 90;
     const tx = flip ? -textR : textR;
     texts += `
@@ -1329,3 +1335,4 @@ Task 2 Step 5（未确认写 pending）、Task 5 Step 4（无 flatpickr 保护�
 | 待领取记录原本只在"没点确认"分支写 | 孩子直接关标签页（卡片都没关）时记录丢失，奖励再也领不到动画 | spin 成功就写记录，确认领取后清掉 |
 | 转盘停到待领格时若不同步 `_actWheelTurns` | 下一次抽转动角度会突然跳一大截 | 待领时把 `_actWheelTurns` 设成静态角度 |
 | jsdom harness 用 `runScripts: 'outside-only'` 才能拿到 `w._fn` | `w._xxx is not a function` | 所有新 harness 都按既有写法构造 JSDOM |
+| 扇区文字翻面判据用"底半圈 (90~270)" | 左半圈 (270~360) 的标签照镜子倒着读, 2 档/6 档时 mid 正好落在 90/270 也会倒 —— 真机验收截图实锤 | 改成"左半圈 (mid > 180) 用翻面"; 计划与实现同步更正 (commit 8b1e5a3) |
