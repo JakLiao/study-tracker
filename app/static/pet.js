@@ -25,12 +25,15 @@ async function loadPetPage() {
   if (!root) return;
   root.innerHTML = '<p class="muted">正在召唤灵宠…</p>';
   try {
-    const [pet, shop] = await Promise.all([
+    // 活动跟灵宠数据并行拉 —— 横幅拿不到也要能看灵宠, 不能因此挡住整页。
+    const [pet, shop, act] = await Promise.all([
       api('GET', '/kid/pet'),
       api('GET', '/kid/shop'),
+      api('GET', '/kid/activities').catch(() => null),
     ]);
     _petData = pet;
     _shopData = shop;
+    _actKid = act;
     renderPetPage(root);
     _maybePlayGemAnimation(pet.gem_balance);
   } catch (e) {
@@ -41,8 +44,11 @@ async function loadPetPage() {
 function renderPetPage(root) {
   const p = _petData;
   if (!p) return;
+  // 横幅画在灵宠页顶栏 —— 切到别的页签也一直看得见。
+  const banner = (typeof _actBannerHtml === 'function') ? _actBannerHtml() : '';
   root.innerHTML = `
     <div class="pet-page">
+      ${banner}
       <header class="pet-head">
         <div>
           <h2>我的灵宠</h2>
@@ -57,6 +63,7 @@ function renderPetPage(root) {
         <button type="button" data-pet-pane="pet" class="${_petPane === 'pet' ? 'is-active' : ''}">我的灵宠</button>
         <button type="button" data-pet-pane="shop" class="${_petPane === 'shop' ? 'is-active' : ''}">神秘商人</button>
         <button type="button" data-pet-pane="certs" class="${_petPane === 'certs' ? 'is-active' : ''}">证书墙</button>
+        <button type="button" data-pet-pane="activity" class="${_petPane === 'activity' ? 'is-active' : ''}">宝石活动</button>
       </div>
       <div class="pet-body"></div>
     </div>`;
@@ -65,6 +72,12 @@ function renderPetPage(root) {
       _petPane = btn.dataset.petPane;
       renderPetPage(root);
     });
+  });
+  // 横幅点了直接切到「宝石活动」页签
+  const goAct = root.querySelector('.act-banner[data-go-activity]');
+  if (goAct) goAct.addEventListener('click', () => {
+    _petPane = 'activity';
+    renderPetPage(root);
   });
   _renderPetBody(root.querySelector('.pet-body'));
 }
@@ -79,6 +92,11 @@ function _renderPetBody(box) {
   if (_petPane === 'certs') {
     box.innerHTML = _certWallHtml();
     _bindCerts(box);
+    return;
+  }
+  if (_petPane === 'activity') {
+    if (typeof renderActivityKid === 'function') renderActivityKid(box);
+    else box.innerHTML = '<p class="muted">活动模块未加载。</p>';
     return;
   }
   box.innerHTML = _petHtml();

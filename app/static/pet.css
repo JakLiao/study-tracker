@@ -337,3 +337,7 @@
 @media (max-width: 560px) {
   .atlas-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* 宝石活动横幅 (孩子端灵宠页顶部) */
+.pet-page .act-banner { margin-bottom: 12px; }
+.pet-switch button[data-pet-pane="activity"] { white-space: nowrap; }

@@ -423,3 +423,162 @@ function _actWheelSvgHtml(prizes, activeIndex) {
       <span class="act-pointer" aria-hidden="true"></span>
     </div>`;
 }
+
+/* ====== 孩子端 ====== */
+
+// 顶部横幅: 只在有进行中的活动时出现。家长已发布但还没到开始日期 / 已过期
+// 都不显示 —— 孩子端只看得见"现在能玩的"。
+function _actBannerHtml() {
+  const a = _actKid && _actKid.activity;
+  if (!a || a.state !== 'running') return '';
+  const left = Math.min(a.remaining_today, a.remaining_total);
+  return `
+    <button type="button" class="act-banner" data-go-activity="1">
+      <span class="act-banner__ico" aria-hidden="true">🎁</span>
+      <span class="act-banner__text">
+        <strong>宝石活动 · 幸运转盘</strong>
+        <span class="muted">${escapeAttr(a.title || '')}</span>
+      </span>
+      <span class="act-banner__count">${left > 0 ? `今日还可抽 ${left} 次` : '次数已用完'}</span>
+    </button>`;
+}
+
+// 孩子端「宝石活动」页签的内容。没有进行中的活动时给空态。
+// 横幅不在这里画 —— 它在灵宠页顶栏 (pet.js 的 renderPetPage), 切页签时
+// 一直可见; 再画一遍会变成两条。
+function renderActivityKid(box) {
+  if (!box) return;
+  const a = _actKid && _actKid.activity;
+  if (!a || a.state !== 'running') {
+    box.innerHTML = `
+      <div class="act-empty">
+        <p class="muted">还没有进行中的活动，等家长发布吧。</p>
+      </div>`;
+    return;
+  }
+  const left = Math.min(a.remaining_today, a.remaining_total);
+  const prizes = a.prizes || [];
+  box.innerHTML = `
+    <div class="act-kid">
+      <div class="act-wheel-stage">${_actWheelSvgHtml(prizes, -1)}</div>
+      <p class="act-kid__meta">
+        今日还可抽 <b>${left}</b> 次 · 本次活动共 <b>${a.remaining_total}</b> 次
+      </p>
+      <button type="button" class="primary act-spin-btn" data-act-spin="1"
+        ${left > 0 ? '' : 'disabled'}>${left > 0 ? '抽一次' : '次数已用完'}</button>
+      <p class="muted act-kid__hint">抽中的宝石会直接发到你的宝石罐里。</p>
+    </div>`;
+  // 重画后把转盘停回上次的位置 —— 否则每抽一次, 转盘就被"复位"成 0 度,
+  // 看起来像自己弹回去了。
+  const wheel = box.querySelector('.act-wheel');
+  if (wheel && _actWheelTurns) {
+    wheel.style.transition = 'none';
+    wheel.style.transform = `rotate(${_actWheelTurns}deg)`;
+    requestAnimationFrame(() => { wheel.style.transition = ''; });
+  }
+  const btn = box.querySelector('[data-act-spin]');
+  if (btn) btn.addEventListener('click', (ev) => _actSpin(ev.currentTarget));
+}
+
+// 抽一次: 结果由服务端给, 前端只负责把转盘转到那一格。
+async function _actSpin(btn) {
+  if (_actSpinning) return;
+  const a = _actKid && _actKid.activity;
+  if (!a) return;
+  _actSpinning = true;
+  if (btn) btn.disabled = true;
+  const box = btn ? btn.closest('.act-kid') : null;
+  let body;
+  try {
+    body = await api('POST', `/kid/activities/${a.id}/spin`, {
+      client_token: _actNewToken(),
+    });
+  } catch (e) {
+    toast(e.message);
+    _actSpinning = false;
+    if (btn) btn.disabled = false;
+    await _actRefreshKid();
+    return;
+  }
+
+  const prize = body.prize || {};
+  const index = Number(prize.index) || 0;
+  const count = (a.prizes || []).length || 1;
+  const wheel = box ? box.querySelector('.act-wheel') : null;
+  // 先算角度再更新累计值 —— _actTargetAngle 要拿"上一次的角度"做基准
+  const deg = _actTargetAngle(index, count, _actWheelTurns);
+  _actWheelTurns = deg;
+  if (wheel) {
+    // 重画时把 transition 关掉过, 这里恢复成样式表里的 3.6s
+    wheel.style.transition = '';
+    requestAnimationFrame(() => {
+      wheel.style.transform = `rotate(${deg}deg)`;
+    });
+  }
+  await _actWaitSpin(wheel);
+  _actSpinning = false;
+
+  // 中奖播宝石到账动画; 多谢参与只给一句提示
+  if (Number(prize.gems) > 0) {
+    if (typeof _playGemAnimation === 'function') {
+      await _playGemAnimation(Number(prize.gems));
+    } else {
+      toast(`获得 ${prize.gems} 颗宝石`);
+    }
+  } else {
+    toast('谢谢参与, 下次再来');
+  }
+  await _actRefreshKid();
+  if (typeof _reloadPetData === 'function') {
+    try { await _reloadPetData(); } catch (e) { /* 刷新失败别把中奖说成失败 */ }
+  }
+}
+
+function _actNewToken() {
+  if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+    return window.crypto.randomUUID();
+  }
+  return 'act-' + Date.now() + '-' + Math.random().toString(16).slice(2);
+}
+
+// 等转盘转完。transitionend 为主, 定时器兜底 (弱网卡住时也要往下走)。
+function _actWaitSpin(wheel) {
+  return new Promise(resolve => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    if (wheel) wheel.addEventListener('transitionend', finish, { once: true });
+    setTimeout(finish, 4200);
+  });
+}
+
+// 抽完刷新剩余次数与余额 (原地更新, 不重画整页 —— 重画会打断转盘动画)。
+async function _actRefreshKid() {
+  try {
+    await loadActivityKid();
+  } catch (e) {
+    return;
+  }
+  const a = _actKid && _actKid.activity;
+  const box = document.querySelector('.act-kid');
+  if (!box || !a) return;
+  const left = Math.min(a.remaining_today, a.remaining_total);
+  const meta = box.querySelector('.act-kid__meta');
+  if (meta) {
+    meta.innerHTML = `今日还可抽 <b>${left}</b> 次 · 本次活动共 <b>${a.remaining_total}</b> 次`;
+  }
+  const btn = box.querySelector('[data-act-spin]');
+  if (btn) {
+    btn.disabled = left <= 0;
+    btn.textContent = left > 0 ? '抽一次' : '次数已用完';
+  }
+}
+
+// 拉取孩子端当前活动 (灵宠页首屏由 pet.js 并行拉, 抽完刷新走这里)。
+async function loadActivityKid() {
+  _actKid = await api('GET', '/kid/activities');
+  return _actKid;
+}

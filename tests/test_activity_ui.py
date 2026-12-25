@@ -348,3 +348,83 @@ w.eval(fs.readFileSync(jsPath, 'utf8')
     publishes = [c for c in out["calls"] if c.endswith("/publish")]
     assert len(creates) == 1, f"建出了 {len(creates)} 条活动: {out['calls']}"
     assert len(publishes) == 1, f"发布了 {len(publishes)} 次: {out['calls']}"
+
+
+def test_pet_page_has_activity_banner_and_pane():
+    src = _src("pet.js")
+    assert "act-banner" in src
+    assert "data-go-activity" in src
+    assert "'activity'" in src
+    assert "宝石活动" in src
+
+
+def test_pet_page_loads_activity_api():
+    src = _src("pet.js")
+    assert "/kid/activities" in src
+
+
+def test_activity_module_has_spin_flow():
+    src = _src("activity.js")
+    assert "client_token" in src
+    assert "_actSpin" in src
+    # 中奖要播宝石动画 (复用 pet.js 里已有的 _playGemAnimation)
+    assert "_playGemAnimation" in src
+
+
+def test_kid_banner_only_when_running():
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body><div id="box"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s == null ? '' : s)
+  .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+// 关键: activity.js 里的 `let _actKid` 是**全局词法绑定**, 不是 window 属性。
+// 直接 w._actKid = ... 改不到它, 必须从同一个 realm 内部赋值。
+// 所以在 eval 的源码后面追加一个注入的 setter。
+w.eval(fs.readFileSync(jsPath, 'utf8')
+  + '\n;globalThis.__setActKid = (v) => { _actKid = v; };');
+const box = w.document.getElementById('box');
+const out = {};
+w.__setActKid({ activity: null });
+w.renderActivityKid(box);
+out.empty = box.innerHTML.includes('还没有进行中的活动');
+out.emptyHasWheel = box.innerHTML.includes('act-wheel');
+w.__setActKid({ activity: {
+  id: 1, title: '幸运转盘', state: 'running',
+  prizes: [{ key: 'p1', label: '10 颗宝石', gems: 10 }],
+  remaining_today: 2, remaining_total: 5, used_today: 1, used_total: 3,
+} });
+w.renderActivityKid(box);
+out.hasWheel = box.innerHTML.includes('act-wheel');
+out.canSpin = box.innerHTML.includes('data-act-spin');
+out.sectors = (box.innerHTML.match(/act-sector/g) || []).length;
+// 次数用完 -> 按钮禁用
+w.__setActKid({ activity: {
+  id: 1, title: '幸运转盘', state: 'running',
+  prizes: [{ key: 'p1', label: '10 颗宝石', gems: 10 }],
+  remaining_today: 0, remaining_total: 0, used_today: 2, used_total: 5,
+} });
+w.renderActivityKid(box);
+out.disabled = box.innerHTML.includes('disabled');
+out.spentText = box.innerHTML.includes('次数已用完');
+console.log(JSON.stringify(out));
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out["empty"] is True
+    assert out["emptyHasWheel"] is False
+    assert out["hasWheel"] is True
+    assert out["canSpin"] is True
+    assert out["sectors"] >= 1
+    assert out["disabled"] is True
+    assert out["spentText"] is True
