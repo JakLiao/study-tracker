@@ -129,3 +129,222 @@ console.log(JSON.stringify(degs));
     rows = json.loads(res.stdout.strip().splitlines()[-1])
     assert all(r["grew"] for r in rows), f"角度没有递增: {rows}"
     assert all(r["atLeastOneTurn"] for r in rows), f"转的圈数不够: {rows}"
+
+
+def test_probability_guard_disables_buttons_in_dom():
+    """合计不等于 100 或单档非法时, 保存/发布按钮必须真的变灰.
+
+    只断言标识符存在是不够的 —— 上一版测试在按钮根本没被禁用的前提下也能通过。
+    """
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s == null ? '' : s)
+  .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+w.el = (html) => {
+  const t = w.document.createElement('template');
+  t.innerHTML = html;
+  return t.content.firstElementChild;
+};
+// activity.js 里的 `let _actAdmin` 是全局词法绑定, 不是 window 属性 —— 从同一个
+// realm 内部赋值才有效, w._actAdmin = ... 改不到它。
+w.eval(fs.readFileSync(jsPath, 'utf8')
+  + '\n;globalThis.__setActAdmin = (v) => { _actAdmin = v; };');
+const root = w.document.getElementById('root');
+w.__setActAdmin({ items: [] });
+w.renderActivityAdmin(root);
+
+const save = root.querySelector('#act-save');
+const publish = root.querySelector('#act-publish');
+const probs = root.querySelectorAll('.act-prize-prob');
+const labels = root.querySelectorAll('.act-prize-label');
+const fire = (node) => node.dispatchEvent(new w.Event('input', { bubbles: true }));
+const bothDisabled = () => save.disabled && publish.disabled;
+const bothEnabled = () => !save.disabled && !publish.disabled;
+const out = {};
+
+// 预设 6 档合计 100 -> 可保存
+out.presetEnabled = bothEnabled();
+
+// 合计变成 90% -> 禁用
+probs[0].value = '0';
+fire(probs[0]);
+out.disabledWhenSumWrong = bothDisabled();
+
+// 改回 100% -> 恢复
+probs[0].value = '10';
+fire(probs[0]);
+out.enabledWhenSumRight = bothEnabled();
+
+// 名称为空: 服务端会拒 (4036), 按钮也得灭
+labels[0].value = '';
+fire(labels[0]);
+out.disabledWhenLabelEmpty = bothDisabled();
+labels[0].value = '3 颗宝石';
+fire(labels[0]);
+
+// 概率越界但合计仍是 100 -> 也得灭
+probs[0].value = '120';
+probs[1].value = '-20';
+probs[2].value = '0';
+probs[3].value = '0';
+probs[4].value = '0';
+probs[5].value = '0';
+fire(probs[0]);
+out.disabledWhenProbOutOfRange = bothDisabled();
+
+console.log(JSON.stringify(out));
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out["presetEnabled"] is True, out
+    assert out["disabledWhenSumWrong"] is True, out
+    assert out["enabledWhenSumRight"] is True, out
+    assert out["disabledWhenLabelEmpty"] is True, out
+    assert out["disabledWhenProbOutOfRange"] is True, out
+
+
+def test_wheel_pointer_lands_in_drawn_sector():
+    """指针必须落在**画出来的**中奖扇区里.
+
+    上一个测试只验了角度公式, 没有把公式和 SVG 画出来的几何对上 ——
+    两边一旦各改各的, 指针就会停在错误的格子, 而测试照样绿。
+    """
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s == null ? '' : s)
+  .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+w.eval(fs.readFileSync(jsPath, 'utf8'));
+const root = w.document.getElementById('root');
+
+// 0 度指向正上方, 顺时针增长 —— 与 activity.js 的 _actPolar 同一口径
+const norm = (a) => ((a % 360) + 360) % 360;
+const angDiff = (a, b) => { let d = norm(a - b); if (d > 180) d -= 360; return d; };
+const angleOf = (x, y) => norm(Math.atan2(x - 100, 100 - y) * 180 / Math.PI);
+
+// 可复现但非固定的随机: 抖动必须真的被测到, 不能钉死在 0.5
+let seed = 987654321;
+w.Math.random = () => {
+  seed = (seed * 1103515245 + 12345) % 2147483648;
+  return seed / 2147483648;
+};
+
+const rows = [];
+for (let count = 2; count <= 12; count++) {
+  const prizes = [];
+  for (let i = 0; i < count; i++) {
+    prizes.push({ key: 'p' + i, label: (i + 1) + ' 颗宝石', gems: i + 1, probability: 0 });
+  }
+  root.innerHTML = w._actWheelSvgHtml(prizes, -1);
+  const seg = 360 / count;
+  const spans = [];
+  for (const s of root.querySelectorAll('.act-sector')) {
+    const m = s.getAttribute('d').match(
+      /M\s+100\s+100\s+L\s+([-\d.]+)\s+([-\d.]+)\s+A\s+[\d.]+\s+[\d.]+\s+0\s+0\s+1\s+([-\d.]+)\s+([-\d.]+)/);
+    if (!m) { console.log(JSON.stringify({ error: 'path 解析失败', d: s.getAttribute('d') })); process.exit(1); }
+    spans.push({ start: angleOf(+m[1], +m[2]), end: angleOf(+m[3], +m[4]) });
+  }
+  // 画出来的扇区边界必须与 i*seg 对得上 —— 公式和图形是同一个约定
+  for (let i = 0; i < count; i++) {
+    const dStart = Math.abs(angDiff(spans[i].start, i * seg));
+    const dEnd = Math.abs(angDiff(spans[i].end, (i + 1) * seg));
+    if (dStart > 0.5 || dEnd > 0.5) {
+      console.log(JSON.stringify({ error: '扇区边界与 i*seg 对不上', count, i, dStart, dEnd }));
+      process.exit(1);
+    }
+  }
+  for (let index = 0; index < count; index++) {
+    const deg = w._actTargetAngle(index, count, 0);
+    const pointer = norm(0 - deg);   // 指针在转盘自身坐标里的角度
+    let hit = -1;
+    for (let i = 0; i < count; i++) {
+      const s = spans[i].start, e = spans[i].end;
+      const inside = (e > s) ? (pointer >= s && pointer < e) : (pointer >= s || pointer < e);
+      if (inside) { hit = i; break; }
+    }
+    rows.push({ count, index, deg, pointer, hit, ok: hit === index });
+  }
+}
+console.log(JSON.stringify(rows));
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    rows = json.loads(res.stdout.strip().splitlines()[-1])
+    assert rows, "没有解析出角度结果"
+    bad = [r for r in rows if not r["ok"]]
+    assert not bad, f"指针停在错误扇区: {bad[:3]}"
+
+
+def test_publish_double_click_creates_one_activity():
+    """连点两次「发布」只能建出一条活动.
+
+    发布没有幂等键, 双击会 POST 两次 /admin —— 建出两条活动, 第二条再把第一条
+    归档, 家长列表里就多了一条孤儿「已归档」。
+    """
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s == null ? '' : s)
+  .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+w.el = (html) => {
+  const t = w.document.createElement('template');
+  t.innerHTML = html;
+  return t.content.firstElementChild;
+};
+const calls = [];
+w.api = async (method, path) => { calls.push(method + ' ' + path); return { id: 42, status: 'draft' }; };
+w.toast = () => {};
+w.loadGemsPage = async () => {};
+w.eval(fs.readFileSync(jsPath, 'utf8')
+  + '\n;globalThis.__setActAdmin = (v) => { _actAdmin = v; };');
+
+(async () => {
+  const root = w.document.getElementById('root');
+  w.__setActAdmin({ items: [] });
+  w.renderActivityAdmin(root);
+  const publish = root.querySelector('#act-publish');
+  publish.click();
+  publish.click();
+  await new Promise((r) => setTimeout(r, 50));
+  console.log(JSON.stringify({ calls }));
+})();
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    creates = [c for c in out["calls"] if c == "POST /kid/activities/admin"]
+    publishes = [c for c in out["calls"] if c.endswith("/publish")]
+    assert len(creates) == 1, f"建出了 {len(creates)} 条活动: {out['calls']}"
+    assert len(publishes) == 1, f"发布了 {len(publishes)} 次: {out['calls']}"

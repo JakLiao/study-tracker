@@ -23,10 +23,27 @@ function _actPrizeTotal(rows) {
   return sum;
 }
 
-// 概率合计必须恰好 100 才允许保存/发布。
+// 服务端 (app/services/activity_service.py 的 validate_prizes / _validate_limits)
+// 的规则在这里镜像一遍。客户端按钮不能放行一个服务端一定会拒的配置 ——
+// 那样家长点下去只会得到一句技术报错, 而不是"哪一档写错了"。
+const ACT_PRIZE_MIN = 2;
+const ACT_PRIZE_MAX = 12;
+const ACT_LABEL_MAX = 12;
+const ACT_GEMS_MAX = 999;
+const ACT_PROB_MAX = 100;
+
+// 概率合计必须恰好 100, 且每一档本身也要合法。
 function _actIsValid(rows) {
   const list = rows || [];
-  if (list.length < 2 || list.length > 12) return false;
+  if (list.length < ACT_PRIZE_MIN || list.length > ACT_PRIZE_MAX) return false;
+  for (const r of list) {
+    const label = String((r && r.label) || '').trim();
+    if (!label || label.length > ACT_LABEL_MAX) return false;
+    const gems = Number(r && r.gems);
+    if (!Number.isInteger(gems) || gems < 0 || gems > ACT_GEMS_MAX) return false;
+    const prob = Number(r && r.probability);
+    if (!Number.isInteger(prob) || prob < 0 || prob > ACT_PROB_MAX) return false;
+  }
   return _actPrizeTotal(list) === 100;
 }
 
@@ -90,9 +107,9 @@ function _actPrizeRowHtml(p, i) {
     <div class="act-prize-row" data-prize-row>
       <input type="text" class="act-prize-label" maxlength="12" placeholder="名称"
              value="${escapeAttr(prize.label || '')}" aria-label="奖品名称" />
-      <input type="number" class="act-prize-gems" min="0" max="999" placeholder="宝石"
+      <input type="number" class="act-prize-gems" min="0" max="999" step="1" placeholder="宝石"
              value="${Number(prize.gems) || 0}" aria-label="宝石数" />
-      <input type="number" class="act-prize-prob" min="0" max="100" placeholder="概率%"
+      <input type="number" class="act-prize-prob" min="0" max="100" step="1" placeholder="概率%"
              value="${Number(prize.probability) || 0}" aria-label="概率" />
       <button type="button" class="ghost act-prize-del" aria-label="删除这一档">删</button>
       <span class="act-prize-idx" hidden>${i}</span>
@@ -279,9 +296,17 @@ function _bindActivityAdmin(root) {
   });
 
   const publishBtn = box.querySelector('#act-publish');
+  const publishTop = root.querySelector('#act-publish-top');
+  // 发布没有幂等键, 双击会建出两条活动 (第二条再把第一条归档, 列表里多一条
+  // 孤儿「已归档」)。用一个 in-flight 标志 + 禁用按钮挡住。
+  let publishing = false;
   const doPublish = async () => {
+    if (publishing) return;
     const body = collect();
     if (!_actIsValid(body.prizes)) { toast('概率合计必须是 100%'); return; }
+    publishing = true;
+    if (publishBtn) publishBtn.disabled = true;
+    if (publishTop) publishTop.disabled = true;
     let aid = editing && editing.status !== 'archived' ? editing.id : null;
     try {
       if (!aid) {
@@ -295,11 +320,16 @@ function _bindActivityAdmin(root) {
       await loadGemsPage();
     } catch (e) {
       toast(e.message);
+    } finally {
+      publishing = false;
+      // 请求期间家长可能又改了表单 —— 按当前配置决定按钮该不该亮着,
+      // 别把一个非法配置放行。
+      const stillOk = _actIsValid(_actCollectPrizes(form));
+      if (publishBtn) publishBtn.disabled = !stillOk;
+      if (publishTop) publishTop.disabled = !stillOk;
     }
   };
   if (publishBtn) publishBtn.addEventListener('click', doPublish);
-
-  const publishTop = root.querySelector('#act-publish-top');
   if (publishTop) publishTop.addEventListener('click', doPublish);
 
   const endBtn = root.querySelector('#act-end');
