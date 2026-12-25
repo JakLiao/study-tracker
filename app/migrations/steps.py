@@ -495,6 +495,70 @@ V9_STEPS = (
 )
 
 
+# ====== v10: 宝石活动 · 幸运转盘 (2026-12-25) ======
+#
+# 两张表, 职责分开:
+# - gem_activities      活动配置 (奖品存 JSONB)。一个孩子同时只允许一个
+#   published 活动 —— 靠 partial unique index 兜住并发发布。
+# - gem_activity_spins  抽奖流水 (每次抽奖一行)。抽奖次数统计是纯 COUNT,
+#   幂等靠 client_token 唯一索引。
+#
+# 金额**不**存在这里: 中奖后照常写 kid_gem_ledger + kid_gem_audit,
+# 流水只存"抽到了哪一档"。存储分开, 展示时合并。
+V10_STEPS: tuple[Step, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS gem_activities (
+        id            BIGSERIAL PRIMARY KEY,
+        family_id     BIGINT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+        child_id      BIGINT NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+        title         TEXT NOT NULL,
+        status        TEXT NOT NULL DEFAULT 'draft',
+        start_date    DATE NOT NULL,
+        end_date      DATE NOT NULL,
+        daily_limit   INTEGER NOT NULL CHECK (daily_limit > 0),
+        total_limit   INTEGER NOT NULL CHECK (total_limit > 0),
+        prizes        JSONB NOT NULL,
+        published_at  TIMESTAMPTZ,
+        created_at    TIMESTAMPTZ NOT NULL,
+        updated_at    TIMESTAMPTZ NOT NULL,
+        CHECK (end_date >= start_date)
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_gem_activities_family_child
+        ON gem_activities(family_id, child_id, created_at DESC)
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_gem_activities_one_published
+        ON gem_activities(family_id, child_id) WHERE status = 'published'
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS gem_activity_spins (
+        id           BIGSERIAL PRIMARY KEY,
+        family_id    BIGINT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+        child_id     BIGINT NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+        activity_id  BIGINT NOT NULL REFERENCES gem_activities(id) ON DELETE CASCADE,
+        spin_date    DATE NOT NULL,
+        prize_index  INTEGER NOT NULL,
+        prize_key    TEXT NOT NULL,
+        prize_label  TEXT NOT NULL,
+        gems         INTEGER NOT NULL CHECK (gems >= 0),
+        probability  INTEGER NOT NULL,
+        client_token TEXT,
+        created_at   TIMESTAMPTZ NOT NULL
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_activity_spins_count
+        ON gem_activity_spins(activity_id, child_id, spin_date)
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_activity_spins_token
+        ON gem_activity_spins(client_token) WHERE client_token IS NOT NULL
+    """,
+)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, name="baseline", steps=V1_STEPS),
     Migration(version=2, name="daily_reflections", steps=V2_STEPS),
@@ -505,4 +569,5 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=7, name="gems_pet_shop", steps=V7_STEPS),
     Migration(version=8, name="gem_audit", steps=V8_STEPS),
     Migration(version=9, name="clean_short_timer_minutes", steps=V9_STEPS),
+    Migration(version=10, name="gem_activity_lottery", steps=V10_STEPS),
 )

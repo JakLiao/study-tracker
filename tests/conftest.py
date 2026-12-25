@@ -66,6 +66,8 @@ BUSINESS_TABLES = (
     "kid_pet",
     "kid_pet_history",
     "kid_certificate",
+    "gem_activities",
+    "gem_activity_spins",
     "parent_access",
     "settings",
 )
