@@ -55,10 +55,36 @@
 `.is-active` 样式：描边加粗到 2.5 并保持白缝、底部叠一层高光（用 `filter: brightness(1.06)` 即可，
 不引入新依赖）。
 
-### 3.4 影响范围
+### 3.4 日期选择器（家长端配置表单）
+
+家长端「宝石活动」的开始 / 结束日期改用**日历组件**选，不再用原生 `<input type="date">`
+（原生控件在 Windows 上是系统灰控件，跟项目的奶油糖果配色割裂 —— `app.js:3650` 附近已有同样理由）。
+
+- **复用项目既有接入**，不引新库：`app/static/app.js` 已经 vendor 了 flatpickr（本地，不走 CDN），
+  并提供了统一入口 `initDatePicker(input, opts)` / `initDatePickersIn(root)` / `datePickerOptions`
+  （`altInput` + `altFormat: 'Y-m-d'` + `locale: 'zh'` + `allowInput: true`，周一起始）。
+- 实现方式：
+  1. `_actFormHtml()` 里两个日期 input 加 `class="js-datepicker"`（`initDatePickersIn` 按这个类扫描，
+     并且只在 `input.type === 'date'` 时才初始化，重复扫描安全）。
+  2. 表单渲染完成后调用 `initDatePickersIn(box)`，把表单容器传进去（不要扫 `document`）。
+  3. **重新渲染表单前先收掉还开着的日历浮层**：flatpickr 把浮层挂在 `body` 下而不是输入框所在容器里，
+     表单被重画后浮层会残留并挡住「保存」按钮的点击命中 —— `app.js` 的 `closeAnyOpenDatePicker()`
+     就是干这个的，调用它。
+  4. `initDatePickersIn` 内部直接用 `flatpickr(...)`，没有库时会抛 `ReferenceError`。
+     activity.js 里必须先判 `typeof initDatePickersIn === 'function' && window.flatpickr` 再调
+     （jsdom 测试环境没有 flatpickr，缺这层保护会直接炸测试）。
+- **值格式不变**：仍是 `Y-m-d`。flatpickr 的 altInput 模式会把原生 input 变成 `hidden` 并保留
+  `name` 与 `value`，所以收集逻辑 `form.querySelector('input[name="start_date"]').value` 不用改，
+  提交给服务端的请求体也不变。
+- **不锁 min/max**：与项目既有约定一致（家长可能要补录往年日期）；起止日期倒置仍由服务端 4036 兜底。
+- 已有活动回填时，`value` 必须先渲染进 HTML 再初始化组件（flatpickr 初始化后原生框已不可见，
+  事后写 value 不会同步到可见框 —— `app.js` 的 `entry-date` 处有同样的提醒）。
+
+### 3.5 影响范围
 
 - `app/static/activity.js`：`_actWheelSvgHtml`（加 fill / text fill / 外圈 / 轮毂 / 雪花）、新增
-  `_actSectorTextColor`、`ACT_CHRISTMAS` 常量。
+  `_actSectorTextColor`、`ACT_CHRISTMAS` 常量；日期 input 加 `js-datepicker` 类 + 渲染后
+  `initDatePickersIn(box)` + 重画前 `closeAnyOpenDatePicker()`。
 - `app/static/activity.css`：`.act-sector`、`.act-sector-text`、`.act-wheel__rim`、新增
   `.act-wheel__outer`、`.act-wheel__hub`/`.act-wheel__hub-dot`、`.act-pointer`、`.act-snow`、
   `.act-sector.is-active`、新增结果卡片样式（§4）。
@@ -194,7 +220,10 @@ _petPane='activity' → _switchPetPane → loadActivityKid() → renderActivityK
    转盘高亮 pending 那一格。
 7. **先领再抽**：点待领卡片的「确认领取」→ 播动画 → pending 清空 → 「抽一次」恢复可点。
 8. **未中奖不写 pending**：gems=0 → 卡片显示「谢谢参与」，无 pending 记录，无动画。
-9. **回归**：现有 `test_kid_spin_flow_behaviour` 里「spin 后立刻播动画」的断言要改成
+9. **日期选择器**：活动配置表单里两个日期 input 都有 `js-datepicker` 类；渲染表单时调用了
+   `initDatePickersIn`（harness 里打桩记录调用参数）；jsdom 没有 flatpickr 时不报错
+   （`window.flatpickr` 缺失要走保护分支）。
+10. **回归**：现有 `test_kid_spin_flow_behaviour` 里「spin 后立刻播动画」的断言要改成
    「先出现结果卡片，确认后才播」；其余用例（token 幂等、次数刷新时机、奖品同步、
    转盘角度保留等）保持不变。
 
@@ -215,4 +244,6 @@ _petPane='activity' → _switchPetPane → loadActivityKid() → renderActivityK
 - 中奖后不点确认直接关页面 → 再打开「宝石活动」看到「有一份奖励待领取」→ 点确认能领到
   动画；确认前「抽一次」是灰的。
 - 未中奖：卡片提示谢谢参与，不写待领取，「抽一次」仍可用。
+- 家长端开始 / 结束日期点开是**日历浮层**（不是浏览器原生控件），选中后表单里是 `Y-m-d`，
+  保存后活动起止日期正确。
 - `npm run test:js` 与 `pytest tests/test_activity_ui.py` 全绿。
