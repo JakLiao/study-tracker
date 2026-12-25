@@ -2,9 +2,9 @@
 """把宝石 / 灵宠 / 神秘商人数据重置到初始状态.
 
 "初始状态" 指新家庭刚建好时那样: 没有宝石、没有物品、没有蛋、没有灵宠,
-审计日志为空。涉及六张表, 必须一起清 —— 只删 kid_pet 会留下"已买过蛋"
-的账本和物品, 只清账本又会留下已孵化的狐狸, 前端任何一个接口读到残料
-都不算重置成功。
+审计日志为空, 也没有活动抽奖记录。涉及八张表, 必须一起清 —— 只删 kid_pet
+会留下"已买过蛋"的账本和物品, 只清账本又会留下已孵化的狐狸, 前端任何一个
+接口读到残料都不算重置成功。
 
    kid_gem_ledger       宝石账本 (余额 = 这个表 gems 之和, 清空即归零)
    kid_gem_audit        余额变动审计
@@ -12,6 +12,8 @@
    kid_pet              当前这一只 (蛋或狐狸)
    kid_pet_history      养成完成历史
    kid_certificate      毕业证书
+   gem_activity_spins   活动抽奖流水 (先于活动删, 虽然也有级联)
+   gem_activities       宝石活动配置 (含已归档的历史活动)
 
 安全措施: 默认先导出一份可回放的 SQL 备份到 data/exports/pet-reset-backups/,
 删除在单事务里完成, 任一步失败整批回滚; 执行前要求输入 RESET 确认。
@@ -31,6 +33,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -43,7 +46,9 @@ sys.path.insert(0, str(ROOT))
 from app import db  # noqa: E402
 from app.services.tenant import default_child_id, default_family_id  # noqa: E402
 
-# 删除顺序无关紧要 (彼此没有外键), 但固定下来便于日志对照。
+# 流水必须在活动之前删 (gem_activity_spins.activity_id -> gem_activities 有
+# ON DELETE CASCADE; 先删活动虽然也能级联清掉流水, 但那样 deleted 行数会少算
+# 级联部分)。其余表彼此没有外键, 顺序固定下来便于日志对照。
 # 备份/恢复时同样按这个顺序写 INSERT。
 TABLES = (
     "kid_gem_audit",
@@ -52,10 +57,25 @@ TABLES = (
     "kid_certificate",
     "kid_pet_history",
     "kid_pet",
+    "gem_activity_spins",
+    "gem_activities",
 )
 
 BACKUP_DIR = ROOT / "data" / "exports" / "pet-reset-backups"
 SCOPE = "family_id = %s AND child_id = %s"
+
+
+def _sql_value(value):
+    """把一列的值转成可回放的 SQL 字面量.
+
+    jsonb 列 (gem_activities.prizes) 经 psycopg 读出来是 dict/list,
+    sql.Literal 适配不了, 要先 json.dumps 再显式 ::jsonb, 否则备份阶段直接抛错。
+    """
+    if isinstance(value, (dict, list)):
+        return sql.SQL("{}::jsonb").format(
+            sql.Literal(json.dumps(value, ensure_ascii=False))
+        )
+    return sql.Literal(value)
 
 
 def _counts(conn, family_id: int, child_id: int) -> dict[str, int]:
@@ -80,7 +100,7 @@ def _balance(conn, family_id: int, child_id: int) -> int:
 
 
 def _write_backup(conn, family_id: int, child_id: int, target: Path) -> int:
-    """导出六张表当前家庭/孩子的行为 INSERT 语句, 返回导出的总行数."""
+    """导出八张表当前家庭/孩子的行为 INSERT 语句, 返回导出的总行数."""
     lines = [
         "-- 宝石 / 灵宠 / 神秘商人数据备份",
         f"-- 生成时间: {datetime.now().astimezone().isoformat(timespec='seconds')}",
@@ -89,7 +109,9 @@ def _write_backup(conn, family_id: int, child_id: int, target: Path) -> int:
         "BEGIN;",
     ]
     total = 0
-    for table in TABLES:
+    # 备份是给"恢复"用的: 外键要求先插父表 (gem_activities) 再插子表
+    # (gem_activity_spins), 所以这里按删除顺序的逆序写 INSERT。
+    for table in reversed(TABLES):
         rows = conn.execute(
             sql.SQL("SELECT * FROM {} WHERE " + SCOPE + " ORDER BY id").format(
                 sql.Identifier(table)
@@ -102,7 +124,7 @@ def _write_backup(conn, family_id: int, child_id: int, target: Path) -> int:
         columns = list(rows[0].keys())
         lines.append(f"-- {table}: {len(rows)} 行")
         for row in rows:
-            values = sql.SQL(", ").join(sql.Literal(v) for v in row.values())
+            values = sql.SQL(", ").join(_sql_value(v) for v in row.values())
             lines.append(
                 sql.SQL("INSERT INTO {} ({}) VALUES ({});").format(
                     sql.Identifier(table),
@@ -120,7 +142,8 @@ def _summary(counts: dict[str, int], balance: int) -> str:
         f"  宝石余额 {balance}, 账本 {counts['kid_gem_ledger']} 条, "
         f"审计 {counts['kid_gem_audit']} 条\n"
         f"  物品 {counts['kid_item_inventory']} 条, 灵宠 {counts['kid_pet']} 条, "
-        f"养成历史 {counts['kid_pet_history']} 条, 证书 {counts['kid_certificate']} 条"
+        f"养成历史 {counts['kid_pet_history']} 条, 证书 {counts['kid_certificate']} 条\n"
+        f"  活动流水 {counts['gem_activity_spins']} 条, 活动配置 {counts['gem_activities']} 条"
     )
 
 
