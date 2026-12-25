@@ -437,8 +437,8 @@ def test_kid_spin_flow_behaviour():
     """孩子端抽奖的真实行为 —— 不是源码里有没有某个字符串.
 
     覆盖: 横幅只在进行中出现 / 页签里不再画第二条横幅 / 请求体只有一个
-    client_token / 中奖才播宝石动画 / 连点只发一次请求 / 转盘角度跨重画
-    保留 / 请求失败后重试带同一个 token (靠服务端幂等, 不能多抽一次).
+    client_token / 中奖后要人工确认才播宝石动画 / 连点只发一次请求 / 转盘角度
+    跨重画保留 / 请求失败后重试带同一个 token (靠服务端幂等, 不能多抽一次).
     """
     if not jsdom_available:
         pytest.skip("jsdom 不可用")
@@ -487,7 +487,7 @@ w.toast = (m) => { toasts.push(m); };
 // 宝石弹层默认要等孩子点「收下」才 resolve —— 真实的 _playGemModal 就是这样,
 // 不这么模拟就看不出"次数是在弹层之前还是之后刷新的"。
 let gemPending = null;
-w._playGemAnimation = (n) => { gemCalls.push(n); return new Promise(r => { gemPending = r; }); };
+w._playGemAnimation = (n, opts) => { gemCalls.push(n); return new Promise(r => { gemPending = r; }); };
 w.eval(fs.readFileSync(jsPath, 'utf8')
   + '\n;globalThis.__setActKid = (v) => { _actKid = v; };'
   + '\n;globalThis.__getActWheelTurns = () => _actWheelTurns;');
@@ -501,6 +501,13 @@ const closeModal = async () => {
   gemPending = null;
   release();
   await new Promise(r => setTimeout(r, 30));
+};
+// 点掉还开着的结果卡片 (模拟孩子点了「确认领取」) —— 卡片不关,
+// 下一轮抽奖会被 _actSpinning 挡住。
+const confirmCard = async () => {
+  const ok = w.document.querySelector('[data-act-result-ok]');
+  if (ok) ok.click();
+  await new Promise(r => setTimeout(r, 60));
 };
 const degOf = (s) => {
   const m = /rotate\((-?[\d.]+)deg\)/.exec(s || '');
@@ -541,10 +548,16 @@ const kicker = setInterval(() => {
   out.spinPosts = spins().length;
   out.spinBodyKeys = Object.keys(spins()[0].body);
   out.tokenLen = String(spins()[0].body.client_token || '').length;
-  out.gemCalls = gemCalls.slice();
   out.transformAfterSpin = degOf(box.querySelector('.act-wheel').style.transform);
-  // 宝石弹层还开着呢, 次数就得已经刷新了 —— 不能等孩子点「收下」
+  // 结果卡片还开着呢, 次数就得已经刷新了 —— 不能等孩子点「确认领取」
   out.btnEnabledWhileModalOpen = !box.querySelector('[data-act-spin]').disabled;
+  // 转盘停住 -> 出结果卡片; 点了「确认领取」才播动画
+  out.resultCardShown = !!w.document.querySelector('.act-result');
+  const okBtn = w.document.querySelector('[data-act-result-ok]');
+  out.confirmBtnShown = !!okBtn;
+  if (okBtn) okBtn.click();
+  await new Promise(r => setTimeout(r, 100));
+  out.gemCalls = gemCalls.slice();
   await closeModal();
 
   // --- 重画活动页签: 转盘角度不能被复位 ---
@@ -559,7 +572,10 @@ const kicker = setInterval(() => {
   btn.click();
   await new Promise(r => setTimeout(r, 400));
   out.gemCallsForZero = gemCalls.length - gemsBefore;
-  out.thanksToast = toasts.some(t => t.includes('谢谢参与'));
+  // 没中奖: 结果卡片上写一句「谢谢参与」(不再用 toast 打断孩子)
+  const zeroCard = w.document.querySelector('.act-result');
+  out.thanksCardShown = !!zeroCard && zeroCard.textContent.includes('谢谢参与');
+  await confirmCard();
   await closeModal();
 
   // --- 请求失败 -> token 留着, 重试是同一次意图 ---
@@ -580,6 +596,7 @@ const kicker = setInterval(() => {
   await new Promise(r => setTimeout(r, 400));
   out.retrySameToken = spins()[spins().length - 1].body.client_token === failedToken;
   // 服务端说这是重放 (replayed) —— 奖品一样要给孩子看到
+  await confirmCard();
   out.replayedStillShowsPrize = gemCalls.length > gemsBefore;
   await closeModal();
 
@@ -596,6 +613,7 @@ const kicker = setInterval(() => {
   out.liveWheelDeg = degOf(box.querySelector('.act-wheel').style.transform);
   out.wheelTurns = w.__getActWheelTurns();
   out.turnsGrew = out.wheelTurns > turnsBefore;
+  await confirmCard();
   await closeModal();
 
   // --- 家长在活动进行中改了奖品 -> 抽奖前要同步, 转盘格子跟服务端对得上 ---
@@ -610,6 +628,7 @@ const kicker = setInterval(() => {
   btn.click();
   await new Promise(r => setTimeout(r, 400));
   out.sectorsAfterPrizeEdit = box.querySelectorAll('.act-sector').length;
+  await confirmCard();
   await closeModal();
 
   // --- 服务端明确拒绝 (4xxx) -> 这次意图作废, 下次必须换新 token ---
@@ -628,6 +647,7 @@ const kicker = setInterval(() => {
   btn.click();
   await new Promise(r => setTimeout(r, 400));
   out.tokenAfterDefinitiveReject = spins()[spins().length - 1].body.client_token !== rejectedToken;
+  await confirmCard();
   await closeModal();
 
   // --- 剩余次数归零要显示 0 ---
@@ -662,13 +682,15 @@ const kicker = setInterval(() => {
     # 请求体只有 client_token, 长度 8~64
     assert out["spinBodyKeys"] == ["client_token"], out
     assert 8 <= out["tokenLen"] <= 64, out
-    # 中奖播动画, 播的正是这次的宝石数
+    # 中奖先出结果卡片, 确认后才播动画, 播的正是这次的宝石数
+    assert out["resultCardShown"] is True, out
+    assert out["confirmBtnShown"] is True, out
     assert out["gemCalls"] == [10], out
     # 弹层开着的时候次数已经刷新了 (按钮能再抽)
     assert out["btnEnabledWhileModalOpen"] is True, out
-    # 多谢参与不播动画
+    # 多谢参与不播动画, 卡片上说一声
     assert out["gemCallsForZero"] == 0, out
-    assert out["thanksToast"] is True, out
+    assert out["thanksCardShown"] is True, out
     # 转盘角度跨重画保留 (不能复位成 0)
     assert out["transformAfterSpin"] is not None, out
     assert out["transformAfterSpin"] != 0, out
@@ -816,7 +838,7 @@ console.log(JSON.stringify({
   sectors: [...box.querySelectorAll('.act-sector')].map(p => p.getAttribute('fill')),
   texts: [...box.querySelectorAll('.act-sector-text')].map(t => t.getAttribute('fill')),
   active: sectors.filter(p => p.classList.contains('is-active')).length,
-  // 高亮的是**第几个**扇区, 不只是"有一个高亮" —— 贴错格子也���能发现
+  // 高亮的是**第几个**扇区, 不只是"有一个高亮" —— 贴错格子也能发现
   activeIdx: sectors.findIndex(p => p.classList.contains('is-active')),
   sectors7: sectors7,
   outer: !!box.querySelector('.act-wheel__outer'),
@@ -943,3 +965,83 @@ console.log(JSON.stringify(out));
             if l["upY"] < -1e-9 or l["rightX"] < -1e-9
         ]
         assert not bad, f"{key} 档时文字倒置了: {bad} (全部: {labels})"
+
+
+def test_kid_spin_waits_for_confirmation_before_paying():
+    """转盘停住 -> 先出结果卡片; 点了「确认领取」才播到账动画."""
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body><div class="pet-body" id="box"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s || '');
+w.el = (html) => { const t = w.document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
+const gemCalls = [];
+const reloadCalls = [];
+let spinResp = {
+  prize: { index: 0, key: 'p1', label: '10 颗宝石', gems: 10 },
+  balance: 15, remaining_today: 1, remaining_total: 4, replayed: false,
+};
+w.api = async (method, path) => {
+  if (path === '/kid/activities') {
+    return { activity: { id: 1, title: '幸运转盘', state: 'running',
+      prizes: [{ key: 'p1', label: '10 颗宝石', gems: 10 }],
+      remaining_today: 1, remaining_total: 4 } };
+  }
+  if (method === 'POST' && path.endsWith('/spin')) return spinResp;
+  return {};
+};
+w.toast = () => {};
+w._playGemAnimation = (n, opts) => { gemCalls.push({ n, autoPlay: !!(opts && opts.autoPlay) }); return Promise.resolve(); };
+w._reloadPetData = async () => { reloadCalls.push(1); };
+w.eval(fs.readFileSync(jsPath, 'utf8')
+  + '\n;globalThis.__setActKid = (v) => { _actKid = v; };');
+const box = w.document.getElementById('box');
+const out = {};
+const kicker = setInterval(() => {
+  const wl = w.document.querySelector('.act-kid .act-wheel');
+  if (wl) wl.dispatchEvent(new w.Event('transitionend'));
+}, 5);
+(async () => {
+  w.__setActKid({ activity: { id: 1, title: '幸运转盘', state: 'running',
+    prizes: [{ key: 'p1', label: '10 颗宝石', gems: 10 }],
+    remaining_today: 1, remaining_total: 4 } });
+  w.renderActivityKid(box);
+  box.querySelector('[data-act-spin]').click();
+  await new Promise(r => setTimeout(r, 500));
+  // 转盘停了 -> 结果卡片在, 但动画还没播
+  out.cardVisible = !!w.document.querySelector('.act-result');
+  out.cardText = (w.document.querySelector('.act-result') || {textContent: ''}).textContent.replace(/\s+/g, ' ').trim();
+  out.gemCallsBeforeConfirm = gemCalls.length;
+  out.reloadBeforeConfirm = reloadCalls.length;
+  // 点「确认领取」-> 才播动画
+  const ok = w.document.querySelector('[data-act-result-ok]');
+  out.hasConfirmBtn = !!ok;
+  if (ok) ok.click();
+  await new Promise(r => setTimeout(r, 200));
+  out.gemCalls = gemCalls;
+  out.reloadCalls = reloadCalls.length;
+  clearInterval(kicker);
+  console.log(JSON.stringify(out));
+})();
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out["cardVisible"] is True, out
+    assert "恭喜抽中" in out["cardText"], out
+    assert out["hasConfirmBtn"] is True, out
+    # 关键: 没点确认之前不许播动画
+    assert out["gemCallsBeforeConfirm"] == 0, out
+    assert out["reloadBeforeConfirm"] == 0, out
+    # 点了确认 -> 播动画 (自动播放) 并刷新余额
+    assert out["gemCalls"] == [{"n": 10, "autoPlay": True}], out
+    assert out["reloadCalls"] == 1, out

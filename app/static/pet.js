@@ -491,9 +491,11 @@ function _petMarkGemSeen(balance) {
   try { localStorage.setItem(PET_GEM_SEEN_KEY, String(n)); } catch (e) { /* 隐私模式 */ }
 }
 
-function _playGemAnimation(delta) {
+function _playGemAnimation(delta, opts) {
   // 先停在动画首帧 (宝箱里的宝石), 等孩子点下「收下」再从头播放,
   // 否则动画在他看过来之前就演完了。
+  // autoPlay: 转盘确认领取那条路上, 孩子已经点过一次「确认领取」了,
+  // 不想再点一次「收下」—— 直接播, 播完自己关。
   return _playClipModal({
     src: `${PET_ASSET}/gems/gem_earned.mp4`,
     introHtml: `
@@ -501,6 +503,7 @@ function _playGemAnimation(delta) {
       <div class="gem-plus">+${delta} 宝石</div>`,
     fallbackHtml: '💎',
     ctaText: '收下',
+    autoPlay: !!(opts && opts.autoPlay),
   });
 }
 

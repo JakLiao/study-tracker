@@ -97,3 +97,17 @@
 }
 .act-wheel-box { position: relative; background: #fffdf8; border-radius: 18px; padding: 20px; }
 .act-overlay__tag { text-align: center; color: #8a6a2f; margin: 0 0 10px; font-size: 13px; }
+
+/* 抽中后的结果卡片: 转盘停住, 等孩子点「确认领取」 */
+.act-result-overlay {
+  position: fixed; inset: 0; background: rgba(58, 48, 38, 0.45);
+  display: flex; align-items: center; justify-content: center; z-index: 60;
+}
+.act-result {
+  background: #fffdf8; border: 2px solid #d4af37; border-radius: 20px;
+  padding: 22px 26px; text-align: center; width: min(300px, 82vw);
+}
+.act-result__ico { display: block; margin: 0 auto; }
+.act-result__title { margin: 10px 0 4px; font-size: 20px; font-weight: 800; color: #b71c1c; }
+.act-result__label { margin: 0 0 16px; font-size: 15px; color: #4a2f1d; }
+.act-result__btn { background: #1b5e20; color: #fff; border: 0; border-radius: 999px; padding: 11px 28px; font-size: 15px; font-weight: 700; }

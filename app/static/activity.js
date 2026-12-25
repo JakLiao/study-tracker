@@ -13,6 +13,44 @@ const ACT_ASSET = '/static/assets';
 // CSS 只能靠 nth-child 硬编, 换个奖品数量就全乱。
 const ACT_CHRISTMAS = ['#c62828', '#1b5e20', '#d4af37', '#f7f4ea'];
 
+// 待领取奖励的存储 key。
+//
+// 服务端在 spin 成功那一刻就把宝石记进账本了, 所以这里存的"待领取"只是
+// "这笔奖励还没宣布"。存在 localStorage: 关掉页面下次打开还能接着领。
+// 换浏览器 / 清缓存会丢 —— 宝石不会丢, 只是没有领取动画。
+const ACT_PENDING_KEY = 'st.act_pending';
+
+// 读待领取记录。脏数据 / 隐私模式一律当作没有 (不能因为一条坏记录白屏)。
+function _actReadPending() {
+  try {
+    const raw = localStorage.getItem(ACT_PENDING_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw);
+    if (!p || typeof p !== 'object') return null;
+    if (!(Number(p.gems) > 0)) return null;
+    return p;
+  } catch (e) {
+    return null;
+  }
+}
+
+function _actWritePending(p) {
+  try {
+    localStorage.setItem(ACT_PENDING_KEY, JSON.stringify({
+      activity_id: p.activity_id,
+      index: Number(p.index) || 0,
+      key: p.key || '',
+      label: p.label || '',
+      gems: Number(p.gems) || 0,
+      at: new Date().toISOString(),
+    }));
+  } catch (e) { /* 隐私模式: 没有待领提示, 但奖励已入账 */ }
+}
+
+function _actClearPending() {
+  try { localStorage.removeItem(ACT_PENDING_KEY); } catch (e) { /* 忽略 */ }
+}
+
 // 文字颜色按底色亮度自动选: 深色扇区白字, 浅色扇区深棕字。
 // 不按档位写死映射 —— 调色板换了这里不用跟着改。
 function _actSectorTextColor(fill) {
@@ -517,6 +555,47 @@ function renderActivityKid(box) {
   if (btn) btn.addEventListener('click', (ev) => _actSpin(ev.currentTarget));
 }
 
+// 抽中后的结果卡片: 转盘停住, 等孩子点「确认领取」。
+//
+// 服务端在 spin 返回成功的那一刻就已经把宝石记进账本了 —— 这张卡片控制的是
+// "什么时候宣布这笔奖励", 不是后端发奖时机。所以按钮只是收尾:
+// 播动画 -> 刷余额 -> 关卡片。点遮罩 / 按 Esc 视作"还没领"。
+function _actShowResult(prize) {
+  const gems = Number(prize && prize.gems) || 0;
+  const label = String((prize && prize.label) || '');
+  const win = gems > 0;
+  const overlay = el(`
+    <div class="act-result-overlay">
+      <div class="act-result" role="dialog" aria-modal="true" aria-label="抽奖结果">
+        <svg class="act-result__ico" viewBox="0 0 48 48" width="46" height="46" aria-hidden="true">
+          <path d="M24 4 38 16 24 44 10 16Z" fill="${win ? '#2f9e44' : '#b71c1c'}"
+                stroke="${win ? '#1b5e20' : '#8e1d1d'}" stroke-width="2" stroke-linejoin="round"/>
+          <path d="M10 16h28M24 4l-6 12 6 28 6-28-6-12" fill="none" stroke="#d4af37" stroke-width="1.6"/>
+        </svg>
+        <h3 class="act-result__title">${win ? '恭喜抽中！' : '谢谢参与'}</h3>
+        <p class="act-result__label">${escapeAttr(label)}${win ? ` · ${gems} 颗宝石` : ''}</p>
+        <button type="button" class="primary act-result__btn" data-act-result-ok="1">
+          ${win ? '确认领取' : '好的'}
+        </button>
+      </div>
+    </div>`);
+  document.body.appendChild(overlay);
+  return new Promise(resolve => {
+    let done = false;
+    const close = (claimed) => {
+      if (done) return;
+      done = true;
+      document.removeEventListener('keydown', onKey);
+      overlay.remove();
+      resolve({ claimed });
+    };
+    const onKey = (ev) => { if (ev.key === 'Escape') close(false); };
+    overlay.querySelector('[data-act-result-ok]').addEventListener('click', () => close(true));
+    overlay.addEventListener('click', (ev) => { if (ev.target === overlay) close(false); });
+    document.addEventListener('keydown', onKey);
+  });
+}
+
 // 抽一次: 结果由服务端给, 前端只负责把转盘转到那一格。
 async function _actSpin(btn) {
   if (_actSpinning) return;
@@ -600,22 +679,29 @@ async function _actSpin(btn) {
   // 转完就刷次数 —— 别等孩子点「收下」才刷, 那之前按钮一直是灰的
   await _actRefreshKid();
 
-  // 中奖播宝石到账动画; 多谢参与只给一句提示
+  // 中奖结果先停住 —— 等孩子点「确认领取」再播到账动画。
+  // 服务端在 spin 成功那一刻就已经入账了, 这里控制的是"什么时候宣布"。
   const gems = Number(prize.gems) || 0;
   if (gems > 0) {
-    // 余额基线跟着这次中奖一起更新 —— 否则下次打开灵宠页时
-    // _maybePlayGemAnimation 会把这份奖励再庆祝一遍。
+    // 待领取记录现在就写上 —— 万一孩子直接关掉标签页, 下次打开还能领。
+    _actWritePending({ activity_id: a.id, index, key: prize.key || '', label: prize.label || '', gems });
+    // 余额基线现在就跟上 —— 否则孩子下次打开灵宠页, _maybePlayGemAnimation
+    // 会把这份奖励自动庆祝一遍, 跟"人工确认"打架。
     if (typeof _petMarkGemSeen === 'function') _petMarkGemSeen(body.balance);
+  }
+  const res = await _actShowResult(prize);
+  if (gems > 0 && res.claimed) {
     if (typeof _playGemAnimation === 'function') {
-      await _playGemAnimation(gems);
+      await _playGemAnimation(gems, { autoPlay: true });
     } else {
       toast(`获得 ${gems} 颗宝石`);
     }
-  } else {
-    toast('谢谢参与, 下次再来');
+    _actClearPending();
   }
   // 弹层挡着页面, 整个流程走完再放开 —— 防止连点开出两次抽奖
   _actSpinning = false;
+  // 重画一次转盘页签: 领过了就恢复"抽一次", 没领就显示待领取卡片并置灰
+  if (host && typeof renderActivityKid === 'function') renderActivityKid(host);
   if (typeof _reloadPetData === 'function') {
     try { await _reloadPetData(); } catch (e) { /* 刷新失败别把中奖说成失败 */ }
   }
