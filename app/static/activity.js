@@ -403,7 +403,9 @@ function _actPlayDemo(index, prizes) {
 // rotate(rot) 绕圆心转, 之后 local +x 指向屏幕 90+rot 度; tx 沿 local x 挪。
 //   不翻: rot = mid - 90, tx = +textR  -> local +x 指向 mid 射线, 往外挪
 //   翻面: rot = mid + 90, tx = -textR  -> local -x 指向 mid 射线, 往外挪
-// 底半圈 (90~270) 用翻面, 保证字是正着的, 不会倒着读。
+// 左半圈 (mid > 180) 用翻面, 让字朝圆心方向排 —— 这样字才是正着读的;
+// 右半圈不翻, 字朝外排。判据是左右半圈不是上下半圈: 底半圈的右档
+// (mid 90~180) 翻了反而倒着读。
 //
 // 扇区颜色用内联 fill 属性: CSS 里的 fill 会盖掉 SVG 属性, 写在 CSS 里
 // 就只能靠 nth-child 硬编, 奖品数量一变全乱。
@@ -428,7 +430,11 @@ function _actWheelSvgHtml(prizes, activeIndex) {
       <path d="M ${cx} ${cy} L ${x1.toFixed(2)} ${y1.toFixed(2)} `
         + `A ${r} ${r} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z" `
         + `fill="${fill}" class="act-sector${active ? ' is-active' : ''}" />`;
-    const flip = mid > 90 && mid < 270;
+    // 翻面只看左右半圈, 不看上下半圈。
+    // 左半圈 (mid > 180) 的字改成朝圆心方向排, 否则会像照镜子一样倒着读;
+    // 右半圈朝外排就是正的。拿"底半圈"当判据是错的 ——
+    // 底半圈的右档 (mid 90~180) 朝外排才正立, 翻了反而倒。
+    const flip = mid > 180;
     const rot = flip ? mid + 90 : mid - 90;
     const tx = flip ? -textR : textR;
     texts += `

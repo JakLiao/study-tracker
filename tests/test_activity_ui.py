@@ -804,10 +804,21 @@ const prizes = [
 ];
 const box = w.document.getElementById('box');
 box.innerHTML = w._actWheelSvgHtml(prizes, 1);
+const sectors = [...box.querySelectorAll('.act-sector')];
+// 7 档: 看颜色是不是**循环**的 —— 第 5/6/7 档要回到第 1/2/3 档。
+// 4 档时按下标写死和循环取色输出完全一样, 分不出来, 所以要多画一档。
+const prizes7 = [];
+for (let i = 0; i < 7; i++) prizes7.push({ key: 'p' + i, label: 'W' + (i + 1), gems: 1 });
+box.innerHTML = w._actWheelSvgHtml(prizes7, -1);
+const sectors7 = [...box.querySelectorAll('.act-sector')].map(p => p.getAttribute('fill'));
+box.innerHTML = w._actWheelSvgHtml(prizes, 1);
 console.log(JSON.stringify({
   sectors: [...box.querySelectorAll('.act-sector')].map(p => p.getAttribute('fill')),
   texts: [...box.querySelectorAll('.act-sector-text')].map(t => t.getAttribute('fill')),
-  active: box.querySelectorAll('.act-sector.is-active').length,
+  active: sectors.filter(p => p.classList.contains('is-active')).length,
+  // 高亮的是**第几个**扇区, 不只是"有一个高亮" —— 贴错格子也���能发现
+  activeIdx: sectors.findIndex(p => p.classList.contains('is-active')),
+  sectors7: sectors7,
   outer: !!box.querySelector('.act-wheel__outer'),
   hubDot: !!box.querySelector('.act-wheel__hub-dot'),
   snow: box.querySelectorAll('.act-snow').length,
@@ -824,6 +835,11 @@ console.log(JSON.stringify({
     # 深色底 (红/绿) 白字, 浅色底 (金/雪白) 深棕字
     assert out["texts"] == ["#fffdf8", "#fffdf8", "#4a2f1d", "#4a2f1d"], out
     assert out["active"] == 1, out
+    # 高亮必须落在 activeIndex 那一档 (第 2 档), 贴到别的格子不行
+    assert out["activeIdx"] == 1, out
+    # 四色是**循环**的: 7 档时第 5/6/7 档回到第 1/2/3 档
+    assert out["sectors7"] == ["#c62828", "#1b5e20", "#d4af37", "#f7f4ea",
+                               "#c62828", "#1b5e20", "#d4af37"], out
     assert out["outer"] is True and out["hubDot"] is True, out
     assert out["snow"] == 4, out
 
@@ -832,8 +848,98 @@ def test_christmas_css_must_not_override_sector_fill():
     """CSS 的 fill 会盖掉 SVG 的 fill 属性 —— 扇区颜色只能由内联属性决定."""
     css = (ROOT / "app/static/activity.css").read_text(encoding="utf-8")
     body = re.sub(r"/\*[\s\S]*?\*/", "", css)
-    assert not re.search(r"\.act-sector\s*\{[^}]*fill\s*:", body), body
-    assert not re.search(r"\.act-sector\.is-active\s*\{[^}]*fill\s*:", body), body
-    # 文字色同样只能由内联 fill 决定 —— .act-sector-text 后面是 "-text",
-    # 上面的正则要求紧跟 "{", 抓不到它, 得单独加一条。
-    assert not re.search(r"\.act-sector-text\s*\{[^}]*fill\s*:", body), body
+
+    def rule_with_fill(token: str) -> bool:
+        """有没有"选择器含这个 class、且同一条规则的声明块里带 fill:"的规则.
+
+        token 后面要卡住 class 名边界 (不能再跟字母/数字/横线), 否则
+        .act-sector-text 会被 .act-sector 那条吞掉 —— 两条断言互相盖,
+        少一条等于没测。前面用 [^{}]* 兜住, 保证匹配落在同一条规则的
+        选择器里, 不会把下一条规则的 fill 算到这条头上。
+        """
+        pattern = r"[^{}]*" + token + r"(?![\w-])[^{}]*\{[^{}]*?(?<![-\w])fill\s*:"
+        return re.search(pattern, body) is not None
+
+    # 三条 class 分开断: 扇区 / 中奖扇区 / 扇区文字
+    assert not rule_with_fill(r"\.act-sector(?!\.is-active)"), body
+    assert not rule_with_fill(r"\.act-sector\.is-active"), body
+    assert not rule_with_fill(r"\.act-sector-text"), body
+
+
+def test_wheel_labels_are_never_upside_down():
+    """扇区文字不能上下颠倒 —— 奖品是偶数档时尤其容易翻车.
+
+    判定不认实现写法: 把 <text> 的 transform 合成为矩阵, 再看字的两根轴 ——
+      字的"上"方向要有向上的分量 (不能顶朝下), 阅读方向不能朝左 (不能倒着读)。
+    正好侧躺 (6 点方向那种竖排) 允许, 那是径向排版的正常形态。
+    """
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body><div id="box"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s || '');
+w.el = (html) => { const t = w.document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
+w.eval(fs.readFileSync(jsPath, 'utf8'));
+
+// 把 transform 字符串合成 2x3 矩阵 (translate 先作用, rotate 绕圆心)
+const parseTransform = (s) => {
+  const mul = (m, n) => [
+    [m[0][0] * n[0][0] + m[0][1] * n[1][0], m[0][0] * n[0][1] + m[0][1] * n[1][1], m[0][0] * n[0][2] + m[0][1] * n[1][2]],
+    [m[1][0] * n[0][0] + m[1][1] * n[1][0], m[1][0] * n[0][1] + m[1][1] * n[1][1], m[1][0] * n[0][2] + m[1][1] * n[1][2]],
+  ];
+  let m = [[1, 0, 0], [0, 1, 0]];
+  const re = /(rotate|translate)\(([^)]*)\)/g;
+  let mt;
+  while ((mt = re.exec(s || '')) !== null) {
+    const args = mt[2].trim().split(/[\s,]+/).filter(Boolean).map(Number);
+    if (mt[1] === 'rotate') {
+      const a = (args[0] || 0) * Math.PI / 180;
+      const cx = args[1] || 0, cy = args[2] || 0;
+      const c = Math.cos(a), sn = Math.sin(a);
+      m = mul(m, [[1, 0, cx], [0, 1, cy], [0, 0, 1]]);
+      m = mul(m, [[c, -sn, 0], [sn, c, 0], [0, 0, 1]]);
+      m = mul(m, [[1, 0, -cx], [0, 1, -cy], [0, 0, 1]]);
+    } else {
+      m = mul(m, [[1, 0, args[0] || 0], [0, 1, args[1] || 0], [0, 0, 1]]);
+    }
+  }
+  return m;
+};
+
+const box = w.document.getElementById('box');
+const out = {};
+for (const n of [2, 3, 4, 5, 6, 7, 8]) {
+  const prizes = [];
+  for (let i = 0; i < n; i++) prizes.push({ key: 'p' + i, label: 'W' + (i + 1), gems: 1 });
+  box.innerHTML = w._actWheelSvgHtml(prizes, -1);
+  out['n' + n] = [...box.querySelectorAll('.act-sector-text')].map((t) => {
+    const m = parseTransform(t.getAttribute('transform'));
+    // 局部 (0,-1) = 字的"上"; SVG 的 y 轴向下, 所以向上的分量 = -y'
+    const upY = -(-m[1][1]);
+    // 局部 (1,0) = 字的阅读方向; x 分量为负 = 从右往左读 = 倒着
+    const rightX = m[0][0];
+    return { upY: upY, rightX: rightX };
+  });
+}
+console.log(JSON.stringify(out));
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out, "没有解析出文字朝向"
+    for key, labels in out.items():
+        # 顶朝下 = 倒置; 阅读方向朝左 = 镜像倒读
+        bad = [
+            l for l in labels
+            if l["upY"] < -1e-9 or l["rightX"] < -1e-9
+        ]
+        assert not bad, f"{key} 档时文字倒置了: {bad} (全部: {labels})"
