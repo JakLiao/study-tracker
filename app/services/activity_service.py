@@ -13,6 +13,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from typing import Any
 
+import psycopg
 from psycopg.types.json import Jsonb
 
 from ..db import get_conn
@@ -236,3 +237,89 @@ def delete_activity(activity_id: int) -> None:
             # 已发布的不能删 —— 只能被新活动替换(归档)或家长点「结束活动」
             raise ActivityConfigInvalidError("已发布的活动不能删除, 请先结束它")
         conn.execute("DELETE FROM gem_activities WHERE id = %s", (activity_id,))
+
+
+def _publish_lock(conn, family_id: int, child_id: int) -> None:
+    """把旧的 published 归档, 再让新的上位.
+
+    两步之间并发发布会撞上 idx_gem_activities_one_published 唯一索引 ——
+    那时重试一次即可 (schema 兜底的正确用法)。
+    """
+    conn.execute(
+        "UPDATE gem_activities SET status = 'archived', updated_at = %s "
+        "WHERE family_id = %s AND child_id = %s AND status = 'published'",
+        (_now(), family_id, child_id),
+    )
+
+
+def publish_activity(activity_id: int) -> dict[str, Any]:
+    """发布: 旧的 published 归档, 新的上位.
+
+    并发发布时两个事务会撞上 idx_gem_activities_one_published 唯一索引 ——
+    捕获 UniqueViolation 重试一次即可 (schema 兜底的正确用法)。
+    """
+    fam, kid = _scope(None, None)
+    now = _now()
+    for _ in range(3):
+        try:
+            with _write_conn(None) as conn:
+                row = conn.execute(
+                    "SELECT * FROM gem_activities "
+                    "WHERE id = %s AND family_id = %s AND child_id = %s FOR UPDATE",
+                    (activity_id, fam, kid),
+                ).fetchone()
+                if not row:
+                    raise ActivityNotFoundError()
+                # 发布前再校验一次配置 —— 草稿保存后可能被改过
+                validate_prizes(row["prizes"])
+                if row["end_date"] < row["start_date"]:
+                    raise ActivityConfigInvalidError("结束日期不能早于开始日期")
+                _validate_limits(int(row["daily_limit"]), int(row["total_limit"]))
+                _publish_lock(conn, fam, kid)
+                conn.execute(
+                    "UPDATE gem_activities SET status = 'published', published_at = %s, "
+                    "updated_at = %s WHERE id = %s",
+                    (now, now, activity_id),
+                )
+                return {"id": activity_id, "status": "published"}
+        except psycopg.errors.UniqueViolation:
+            # 并发发布: 唯一索引拦下了第二个 published。旧的那个已经被归档,
+            # 重试就能上位。
+            continue
+    raise ActivityConfigInvalidError("发布冲突, 请重试")
+
+
+def archive_activity(activity_id: int) -> dict[str, Any]:
+    """「结束活动」= 归档. 孩子端立刻看不到横幅、抽不了奖."""
+    fam, kid = _scope(None, None)
+    with _write_conn(None) as conn:
+        row = conn.execute(
+            "SELECT id FROM gem_activities "
+            "WHERE id = %s AND family_id = %s AND child_id = %s FOR UPDATE",
+            (activity_id, fam, kid),
+        ).fetchone()
+        if not row:
+            raise ActivityNotFoundError()
+        conn.execute(
+            "UPDATE gem_activities SET status = 'archived', updated_at = %s WHERE id = %s",
+            (_now(), activity_id),
+        )
+    return {"id": activity_id, "status": "archived"}
+
+
+def current_activity() -> dict[str, Any] | None:
+    """孩子端看到的活动: 进行中的那一个, 没有就 None."""
+    fam, kid = _scope(None, None)
+    today = local_today()
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM gem_activities "
+            "WHERE family_id = %s AND child_id = %s AND status = 'published' "
+            "AND start_date <= %s AND end_date >= %s "
+            "ORDER BY published_at DESC NULLS LAST, id DESC LIMIT 1",
+            (fam, kid, today, today),
+        ).fetchone()
+        if not row:
+            return None
+        stats = _stats(conn, int(row["id"]), fam, kid, today)
+        return _row_to_info(row, stats=stats)

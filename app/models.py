@@ -959,3 +959,12 @@ class ActivitySaveResponse(BaseModel):
 
 class ActivityListResponse(BaseModel):
     items: list[ActivityInfo] = []
+
+
+class ActivityPublishResponse(BaseModel):
+    id: int
+    status: str
+
+
+class KidActivityResponse(BaseModel):
+    activity: ActivityInfo | None = None

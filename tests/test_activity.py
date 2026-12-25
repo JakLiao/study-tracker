@@ -129,3 +129,94 @@ def test_save_activity_rejects_key_too_long(app_client):
     )
     assert r.status_code == 400
     assert r.json()["error"]["code"] == "4036"
+
+
+def _create(app_client, **over) -> int:
+    r = app_client.post("/api/kid/activities/admin", json=_payload(**over))
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+def test_publish_marks_activity_published(app_client):
+    aid = _create(app_client)
+    r = app_client.post(f"/api/kid/activities/admin/{aid}/publish")
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "published"
+
+    items = app_client.get("/api/kid/activities/admin").json()["items"]
+    assert items[0]["status"] == "published"
+    assert items[0]["state"] == "running"
+
+
+def test_publish_archives_previous_activity(app_client):
+    first = _create(app_client, title="第一个")
+    app_client.post(f"/api/kid/activities/admin/{first}/publish")
+    second = _create(app_client, title="第二个")
+    app_client.post(f"/api/kid/activities/admin/{second}/publish")
+
+    items = app_client.get("/api/kid/activities/admin").json()["items"]
+    by_title = {i["title"]: i for i in items}
+    assert by_title["第一个"]["status"] == "archived"
+    assert by_title["第二个"]["status"] == "published"
+    # 同时只能有一个 published
+    assert sum(1 for i in items if i["status"] == "published") == 1
+
+
+def test_publish_rejects_invalid_config(app_client):
+    """草稿存好后被改坏了, 发布时必须再拦一次.
+
+    绕过接口直接改库, 模拟"配置在保存之后才被弄坏"的情况。
+    """
+    from psycopg.types.json import Jsonb
+
+    from app.db import get_conn
+
+    aid = _create(app_client)
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE gem_activities SET prizes = %s WHERE id = %s",
+            (Jsonb([{"key": "p1", "label": "1 颗", "gems": 1, "probability": 50}]), aid),
+        )
+    r = app_client.post(f"/api/kid/activities/admin/{aid}/publish")
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4036"
+
+
+def test_child_sees_running_activity(app_client):
+    aid = _create(app_client)
+    app_client.post(f"/api/kid/activities/admin/{aid}/publish")
+
+    r = app_client.get("/api/kid/activities")
+    assert r.status_code == 200, r.text
+    act = r.json()["activity"]
+    assert act is not None
+    assert act["title"] == "幸运转盘"
+    assert act["state"] == "running"
+    assert act["remaining_today"] == 3
+    assert act["remaining_total"] == 10
+
+
+def test_child_sees_nothing_when_no_activity(app_client):
+    r = app_client.get("/api/kid/activities")
+    assert r.status_code == 200, r.text
+    assert r.json()["activity"] is None
+
+
+def test_expired_activity_is_not_running(app_client):
+    past = (_today() - timedelta(days=10)).isoformat()
+    aid = _create(app_client, start_date=past, end_date=(_today() - timedelta(days=1)).isoformat())
+    app_client.post(f"/api/kid/activities/admin/{aid}/publish")
+
+    r = app_client.get("/api/kid/activities")
+    assert r.json()["activity"] is None
+
+    items = app_client.get("/api/kid/activities/admin").json()["items"]
+    assert items[0]["state"] == "ended"
+
+
+def test_end_activity_archives_it(app_client):
+    aid = _create(app_client)
+    app_client.post(f"/api/kid/activities/admin/{aid}/publish")
+    r = app_client.post(f"/api/kid/activities/admin/{aid}/end")
+    assert r.status_code == 200, r.text
+    assert app_client.get("/api/kid/activities").json()["activity"] is None

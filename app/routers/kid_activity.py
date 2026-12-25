@@ -5,8 +5,10 @@ from fastapi import APIRouter
 
 from ..models import (
     ActivityListResponse,
+    ActivityPublishResponse,
     ActivitySaveRequest,
     ActivitySaveResponse,
+    KidActivityResponse,
 )
 from ..services import activity_service
 
@@ -28,3 +30,18 @@ def save_activity(body: ActivitySaveRequest) -> ActivitySaveResponse:
 def delete_activity(activity_id: int) -> dict:
     activity_service.delete_activity(activity_id)
     return {"deleted": True}
+
+
+@router.get("/kid/activities", response_model=KidActivityResponse)
+def current_activity() -> KidActivityResponse:
+    return KidActivityResponse(activity=activity_service.current_activity())
+
+
+@router.post("/kid/activities/admin/{activity_id}/publish", response_model=ActivityPublishResponse)
+def publish_activity(activity_id: int) -> ActivityPublishResponse:
+    return ActivityPublishResponse.model_validate(activity_service.publish_activity(activity_id))
+
+
+@router.post("/kid/activities/admin/{activity_id}/end", response_model=ActivityPublishResponse)
+def end_activity(activity_id: int) -> ActivityPublishResponse:
+    return ActivityPublishResponse.model_validate(activity_service.archive_activity(activity_id))
