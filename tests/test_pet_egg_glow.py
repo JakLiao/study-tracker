@@ -89,16 +89,27 @@ console.log(JSON.stringify(out));
 def test_egg_glow_css_has_halo_breathing_and_motes():
     css = _css("pet.css")
     assert ".pet-egg::before" in css
+    assert ".pet-egg::after" in css
     assert "radial-gradient(" in css
     assert "drop-shadow(" in css
     # 暖黄色系 (R=255, G≈190~230, B<140)
     assert re.search(r"rgba\(255,\s*2[0-3]\d,\s*1?[0-4]\d,\s*\.\d+\)", css), "缺少暖黄光晕颜色"
-    for keyframe in ("pet-egg-halo", "pet-egg-glow", "pet-egg-mote"):
+    for keyframe in ("pet-egg-breath", "pet-egg-ripple", "pet-egg-glow", "pet-egg-mote"):
         assert f"@keyframes {keyframe}" in css, keyframe
-    # 呼吸与上浮都要循环播放
-    assert "animation: pet-egg-halo" in css and "infinite" in css
+    # 光晕呼吸 / 外扩柔光 / 蛋身微光 / 上浮灵光 都要循环播放
+    assert "animation: pet-egg-breath" in css and "infinite" in css
+    assert "animation: pet-egg-ripple" in css
     assert "animation: pet-egg-glow" in css
     assert "animation: pet-egg-mote" in css
+    # 「吸气短、呼气长」: 峰值在 40% 而不是正中 50%, 呼吸才自然
+    breath = re.search(r"@keyframes pet-egg-breath \{([\s\S]*?)\n\}", css)
+    assert breath, "缺少 pet-egg-breath 关键帧"
+    assert "0%, 100%" in breath.group(1) and "40%" in breath.group(1)
+    assert "50%" not in breath.group(1)
+    # 蛋身随着吸气微微鼓起 (scale) 并变亮 (brightness)
+    glow = re.search(r"@keyframes pet-egg-glow \{([\s\S]*?)\n\}", css)
+    assert glow, "缺少 pet-egg-glow 关键帧"
+    assert "scale(1.02)" in glow.group(1) and "brightness(1.05)" in glow.group(1)
 
 
 def test_egg_glow_respects_reduced_motion():
@@ -106,7 +117,8 @@ def test_egg_glow_respects_reduced_motion():
     m = re.search(r"@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}", css)
     assert m, "缺少 prefers-reduced-motion 降级"
     block = m.group(1)
-    assert ".pet-egg::before, .pet-art--egg { animation: none; }" in block
-    # 减少动态时隐藏飘浮光点, 保留静态暖光
+    assert ".pet-egg::before, .pet-egg::after, .pet-art--egg { animation: none; }" in block
+    # 减少动态时隐藏外扩柔光与飘浮光点, 保留静态暖光
+    assert ".pet-egg::after { display: none; }" in block
     assert ".pet-egg__motes { display: none; }" in block
     assert "drop-shadow(" in block

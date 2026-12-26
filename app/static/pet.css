@@ -30,23 +30,32 @@
   color: #c8b48e; font-size: 64px; background: #fffaf0;
 }
 .pet-art--fox { width: 240px; height: 240px; }
-/* 神秘蛋 · 蕴灵 (已购蛋待孵化): 蛋身透出暖黄微光 + 背后光晕缓慢呼吸 + 金色灵光缓缓上浮。
+/* 神秘蛋 · 蕴灵 (已购蛋待孵化): 蛋身透出暖黄微光 + 光晕随呼吸涨缩 + 金色灵光缓缓上浮。
+   呼吸节律 4.4s: 前 40% 吸气 (光晕涨大、蛋身变亮、呼出一圈柔光), 后 60% 慢慢回落。
    蛋图是透明底 RGBA, drop-shadow 会顺着蛋的轮廓发光, 不会出现方框。 */
 .pet-egg {
   position: relative; display: grid; place-items: center;
   width: 236px; height: 236px; isolation: isolate;
 }
 .pet-egg::before {
-  content: ""; position: absolute; inset: 8px; z-index: 0; border-radius: 50%;
+  content: ""; position: absolute; inset: 6px; z-index: 0; border-radius: 50%;
   background: radial-gradient(closest-side,
-    rgba(255, 228, 132, .62) 0%, rgba(255, 208, 86, .32) 52%, rgba(255, 200, 70, 0) 100%);
-  filter: blur(8px); opacity: .8;
-  animation: pet-egg-halo 3.6s ease-in-out infinite;
+    rgba(255, 230, 138, .72) 0%, rgba(255, 208, 86, .38) 50%, rgba(255, 200, 70, 0) 100%);
+  filter: blur(9px); opacity: .42; transform: scale(.9);
+  animation: pet-egg-breath 4.4s ease-in-out infinite;
+}
+/* 第二层: 随呼气向外晕开的一圈柔光, 让「吸—呼」的起伏更明显 */
+.pet-egg::after {
+  content: ""; position: absolute; inset: 0; z-index: 0; border-radius: 50%;
+  background: radial-gradient(closest-side,
+    rgba(255, 216, 96, 0) 50%, rgba(255, 214, 90, .62) 68%, rgba(255, 214, 96, 0) 100%);
+  filter: blur(7px); opacity: 0; transform: scale(.86);
+  animation: pet-egg-ripple 4.4s ease-in-out infinite;
 }
 .pet-art--egg {
-  position: relative; z-index: 1;
-  filter: drop-shadow(0 0 7px rgba(255, 218, 104, .55)) drop-shadow(0 0 18px rgba(255, 196, 64, .3));
-  animation: pet-egg-glow 3.6s ease-in-out infinite;
+  position: relative; z-index: 1; will-change: filter, transform;
+  filter: drop-shadow(0 0 5px rgba(255, 218, 104, .36)) drop-shadow(0 0 12px rgba(255, 196, 64, .16));
+  animation: pet-egg-glow 4.4s ease-in-out infinite;
 }
 .pet-egg__motes { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 .pet-egg__motes i {
@@ -64,13 +73,25 @@
 .pet-egg__motes i:nth-child(4) { --x: 204px; --y: 140px; --dx: 5px; --size: 6px; --dur: 3.7s; --delay: -.9s; }
 .pet-egg__motes i:nth-child(5) { --x: 64px; --y: 28px; --dx: -3px; --size: 4px; --dur: 4.4s; --delay: -3.4s; }
 .pet-egg__motes i:nth-child(6) { --x: 176px; --y: 190px; --dx: 4px; --size: 5px; --dur: 3.5s; --delay: -2.1s; }
-@keyframes pet-egg-halo {
-  0%, 100% { opacity: .55; transform: scale(.93); }
-  50% { opacity: 1; transform: scale(1.05); }
+/* 吸气 0→40% (约 1.8s) 涨大提亮, 呼气 40→100% (约 2.6s) 慢慢回落 —— 呼气比吸气长, 才像真的呼吸 */
+@keyframes pet-egg-breath {
+  0%, 100% { opacity: .42; transform: scale(.9); }
+  40% { opacity: 1; transform: scale(1.12); }
+}
+@keyframes pet-egg-ripple {
+  0% { opacity: 0; transform: scale(.86); }
+  38% { opacity: .75; transform: scale(1.02); }
+  100% { opacity: 0; transform: scale(1.2); }
 }
 @keyframes pet-egg-glow {
-  0%, 100% { filter: drop-shadow(0 0 6px rgba(255, 218, 104, .42)) drop-shadow(0 0 14px rgba(255, 196, 64, .22)); }
-  50% { filter: drop-shadow(0 0 10px rgba(255, 224, 120, .7)) drop-shadow(0 0 24px rgba(255, 196, 64, .4)); }
+  0%, 100% {
+    transform: scale(1);
+    filter: brightness(1) drop-shadow(0 0 5px rgba(255, 218, 104, .36)) drop-shadow(0 0 12px rgba(255, 196, 64, .16));
+  }
+  40% {
+    transform: scale(1.02);
+    filter: brightness(1.05) drop-shadow(0 0 12px rgba(255, 226, 122, .8)) drop-shadow(0 0 30px rgba(255, 196, 64, .5));
+  }
 }
 @keyframes pet-egg-mote {
   0% { opacity: 0; transform: translate3d(0, 6px, 0) scale(.55); }
@@ -78,11 +99,15 @@
   60% { opacity: .55; }
   100% { opacity: 0; transform: translate3d(var(--dx, 0), -30px, 0) scale(1); }
 }
-/* 减少动态偏好: 光晕与蛋身微光保持常亮, 停掉呼吸与飘浮的灵光 */
+/* 减少动态偏好: 光晕与蛋身微光保持常亮, 停掉呼吸、扩散与飘浮的灵光 */
 @media (prefers-reduced-motion: reduce) {
-  .pet-egg::before, .pet-art--egg { animation: none; }
-  .pet-egg::before { opacity: .8; transform: none; }
-  .pet-art--egg { filter: drop-shadow(0 0 8px rgba(255, 218, 104, .5)) drop-shadow(0 0 18px rgba(255, 196, 64, .28)); }
+  .pet-egg::before, .pet-egg::after, .pet-art--egg { animation: none; }
+  .pet-egg::before { opacity: .75; transform: none; }
+  .pet-egg::after { display: none; }
+  .pet-art--egg {
+    transform: none;
+    filter: drop-shadow(0 0 8px rgba(255, 218, 104, .5)) drop-shadow(0 0 18px rgba(255, 196, 64, .28));
+  }
   .pet-egg__motes { display: none; }
 }
 .pet-progress { width: min(280px, 90%); height: 10px; border-radius: 999px; background: #efe3cc; overflow: hidden; }
