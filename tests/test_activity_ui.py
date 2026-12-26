@@ -858,7 +858,7 @@ console.log(JSON.stringify({
     assert out["sectors7"] == ["#c62828", "#1b5e20", "#d4af37", "#f7f4ea",
                                "#c62828", "#1b5e20", "#d4af37"], out
     assert out["outer"] is True and out["hubDot"] is True, out
-    assert out["snow"] == 4, out
+    assert out["snow"] == 0, out
 
 
 def test_christmas_css_must_not_override_sector_fill():
@@ -2060,3 +2060,70 @@ const closeCard = async () => {
     assert out["loseHasGlow"] is False, out
     assert out["loseConfetti"] is False, out
     assert out["loseCardBlank"] is True, out
+
+
+def test_kid_activity_stage_has_flakes_and_no_static_snow():
+    """活动页签有深色舞台 + 8 片飘雪; 转盘自带的 4 片静态雪花被移除 (避免两套雪花)."""
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body><div id="box"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+w.el = (html) => { const t = w.document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
+w.eval(fs.readFileSync(jsPath, 'utf8')
+  + '\n;globalThis.__setActKid = (v) => { _actKid = v; };'
+  + '\n;globalThis.__svg = _actWheelSvgHtml;'
+  + '\n;globalThis.__flakes = _actFlakesHtml;');
+const box = w.document.getElementById('box');
+w.__setActKid({ activity: { id: 1, title: 't', state: 'running',
+  prizes: [{ key: 'p1', label: 'A', gems: 1 }, { key: 'p2', label: 'B', gems: 2 }],
+  remaining_today: 2, remaining_total: 5 } });
+w.renderActivityKid(box);
+const out = {};
+out.hasStage = !!box.querySelector('.act-kid > .act-stage');
+out.flakesInStage = box.querySelectorAll('.act-stage > .act-flake').length;
+out.wheelInStage = !!box.querySelector('.act-stage .act-wheel');
+out.btnInStage = !!box.querySelector('.act-stage [data-act-spin]');
+out.metaInStage = !!box.querySelector('.act-stage .act-kid__meta');
+out.hintOutsideStage = !!box.querySelector('.act-kid > .act-kid__hint');
+out.staticSnowInPane = box.querySelectorAll('.act-snow').length;
+out.snowInSvgHtml = (() => {
+  const d = w.document.createElement('div');
+  d.innerHTML = w.__svg([{ key: 'p1', label: 'A', gems: 1 }], -1);
+  return d.querySelectorAll('.act-snow').length;
+})();
+out.flakeHelperCount = (() => {
+  const d = w.document.createElement('div');
+  d.innerHTML = w.__flakes(8);
+  return d.querySelectorAll('.act-flake').length;
+})();
+out.flakeAriaHidden = (() => {
+  const d = w.document.createElement('div');
+  d.innerHTML = w.__flakes(8);
+  const f = d.querySelector('.act-flake');
+  return f ? f.getAttribute('aria-hidden') : null;
+})();
+console.log(JSON.stringify(out));
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out["hasStage"] is True, out
+    assert out["flakesInStage"] == 8, out
+    assert out["wheelInStage"] is True, out
+    assert out["btnInStage"] is True, out
+    assert out["metaInStage"] is True, out
+    assert out["hintOutsideStage"] is True, out
+    assert out["staticSnowInPane"] == 0, out
+    assert out["snowInSvgHtml"] == 0, out
+    assert out["flakeHelperCount"] == 8, out
+    assert out["flakeAriaHidden"] == "true", out

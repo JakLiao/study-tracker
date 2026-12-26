@@ -1086,14 +1086,23 @@ function _actWheelSvgHtml(prizes, activeIndex) {
       </svg>
       <svg class="act-lights" viewBox="0 0 200 200" aria-hidden="true">${bulbs}</svg>
       <span class="act-pointer" aria-hidden="true"></span>
-      <span class="act-snow act-snow--1" aria-hidden="true"></span>
-      <span class="act-snow act-snow--2" aria-hidden="true"></span>
-      <span class="act-snow act-snow--3" aria-hidden="true"></span>
-      <span class="act-snow act-snow--4" aria-hidden="true"></span>
     </div>`;
 }
 
 /* ====== 孩子端 ====== */
+
+// 舞台飘雪。**确定性生成 (不用随机)** —— 页面每次打开雪花位置一致, 测试也能断言数量。
+// animation-delay 用负值, 首屏就有分布 (不然开场是一片空白, 等几秒才下雪)。
+function _actFlakesHtml(n) {
+  const count = n || 8;
+  let html = '';
+  for (let i = 0; i < count; i++) {
+    html += `<span class="act-flake" aria-hidden="true" style="--x:${(i * 12.5 + 4).toFixed(1)}%;`
+      + `--delay:${(-i * 1.3).toFixed(1)}s;--dur:${(7 + (i % 4)).toFixed(1)}s;`
+      + `--size:${8 + (i % 3) * 3}px"></span>`;
+  }
+  return html;
+}
 
 // 顶部横幅: 只在有进行中的活动时出现。家长已发布但还没到开始日期 / 已过期
 // 都不显示 —— 孩子端只看得见"现在能玩的"。
@@ -1129,12 +1138,15 @@ function renderActivityKid(box) {
   const prizes = a.prizes || [];
   box.innerHTML = `
     <div class="act-kid">
-      <div class="act-wheel-stage">${_actWheelSvgHtml(prizes, _actLastWin ? _actLastWin.index : -1)}</div>
-      <p class="act-kid__meta">
-        今日还可抽 <b>${escapeAttr(String(left))}</b> 次 · 本次活动共 <b>${escapeAttr(String(a.remaining_total))}</b> 次
-      </p>
-      <button type="button" class="primary act-spin-btn" data-act-spin="1"
-        ${left > 0 ? '' : 'disabled'}>${left > 0 ? '抽一次' : '次数已用完'}</button>
+      <div class="act-stage">
+        ${_actFlakesHtml(8)}
+        <div class="act-wheel-stage">${_actWheelSvgHtml(prizes, _actLastWin ? _actLastWin.index : -1)}</div>
+        <p class="act-kid__meta">
+          今日还可抽 <b>${escapeAttr(String(left))}</b> 次 · 本次活动共 <b>${escapeAttr(String(a.remaining_total))}</b> 次
+        </p>
+        <button type="button" class="primary act-spin-btn" data-act-spin="1"
+          ${left > 0 ? '' : 'disabled'}>${left > 0 ? '抽一次' : '次数已用完'}</button>
+      </div>
       <p class="muted act-kid__hint">抽中的宝石会直接发到你的宝石罐里。</p>
     </div>`;
   // 真中奖才发光: 重画时把 .is-win 补回去 (is-active 由 _actWheelSvgHtml 给)。
