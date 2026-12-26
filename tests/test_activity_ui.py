@@ -1280,7 +1280,9 @@ w.loadGemsPage = async () => {};
 w.confirmDialog = async () => true;
 w.eval(fs.readFileSync(jsPath, 'utf8')
   + '\n;globalThis.__setActAdmin = (v) => { _actAdmin = v; };'
-  + '\n;globalThis.__resetTarget = () => { _actTarget = null; };');
+  + '\n;globalThis.__resetTarget = () => { _actTarget = null; };'
+  + '\n;globalThis.__shrinkSpin = () => { ACT_SPIN.accel = 0.01; ACT_SPIN.decel = 0.02;'
+  + ' ACT_SPIN.settle = 0.01; ACT_SPIN.fallbackMs = 100; };');
 const root = w.document.getElementById('root');
 const wait = (ms) => new Promise(r => setTimeout(r, ms));
 const LIVE = {
@@ -1671,8 +1673,13 @@ const colors = () => rows().map(r => r.querySelector('.act-swatch').dataset.colo
 const fire = (node) => node.dispatchEvent(new w.Event('input', { bubbles: true }));
 const tip = root.querySelector('#act-prize-total');
 const bar = root.querySelector('#act-prize-bar > i');
+const headEl = root.querySelector('.act-prizes__head');
 
 out.presetColors = colors();
+out.headPadLeft = w.getComputedStyle(headEl).paddingLeft;
+out.headPadRight = w.getComputedStyle(headEl).paddingRight;
+out.rowPadLeft = w.getComputedStyle(rows()[0]).paddingLeft;
+out.rowPadRight = w.getComputedStyle(rows()[0]).paddingRight;
 out.limitUnits = [...root.querySelectorAll('.act-form__row .act-num-cell')].map(n => n.dataset.unit);
 out.prizeUnits = [...root.querySelectorAll('.act-prize-row .act-num-cell')].map(n => n.dataset.unit).slice(0, 2);
 const dailyInput = root.querySelector('input[name="daily_limit"]');
@@ -1694,6 +1701,8 @@ out.badRowIdx = rows().findIndex(r => r.classList.contains('is-bad'));
 out.tipText = tip.textContent;
 out.barOver = bar.className;
 out.saveDisabled = root.querySelector('#act-save').disabled;
+out.badRowPadLeft = w.getComputedStyle(rows()[2]).paddingLeft;
+out.badRowPadRight = w.getComputedStyle(rows()[2]).paddingRight;
 
 // 改回来 -> 恢复
 rows()[2].querySelector('.act-prize-prob').value = '30';
@@ -1743,6 +1752,11 @@ console.log(JSON.stringify(out));
     assert out["unitPadRight"] == "26px", out
     assert out["prizeUnitPadRight"] == "26px", out
     assert out["headCols"] == 5, out
+    # 表头与行同一水平 padding (8px), 标红行也不改 padding (不跳位)
+    assert out["headPadLeft"] == out["rowPadLeft"] == "8px", out
+    assert out["headPadRight"] == out["rowPadRight"] == "8px", out
+    assert out["badRowPadLeft"] == out["rowPadLeft"], out
+    assert out["badRowPadRight"] == out["rowPadRight"], out
     assert out["barWidthOk"] == "100%", out
     assert out["delEnabled"] is True, out
     assert out["badRowIdx"] == 2, out
@@ -2221,3 +2235,173 @@ const out = {};
     assert out["noApiCalls"] is True, out
     assert out["overlayAfterClose"] is False, out
     assert out["cardAfterClose"] is False, out
+
+
+def test_demo_spin_locks_test_button_against_form_edits():
+    """测试抽奖在途/演示期间, 改表单或日期不能把按钮重新点亮, 强行派发点击也只开一个浮层."""
+    out = _run_admin_harness(r"""
+(async () => {
+  const out = {};
+  w.__shrinkSpin();
+  w.__setActAdmin({ items: [] });
+  w.renderActivityAdmin(root);
+  const form = root.querySelector('#act-form');
+  const testBtn = root.querySelector('#act-test-spin');
+  const label = form.querySelector('.act-prize-label');
+  const start = form.querySelector('input[name="start_date"]');
+  let spinRequests = 0;
+  w.api = async (method, path) => {
+    if (method === 'POST' && path === '/kid/activities/admin/test-spin') {
+      spinRequests++;
+      return { index: 0, label: '5 颗宝石', gems: 5 };
+    }
+    return {};
+  };
+  out.enabledBefore = !testBtn.disabled;
+  testBtn.click();
+  out.lockedAfterClick = testBtn.disabled;
+  // 等演示转盘停稳 -> 结果卡片 (仍在 await _actPlayDemo 里, 按钮必须锁着)
+  await wait(250);
+  out.cardShown = !!w.document.querySelector('.act-result');
+  // 1) 改奖品名 (rowsBox input -> _actRefreshForm)
+  label.value = '改个名字';
+  label.dispatchEvent(new w.Event('input', { bubbles: true }));
+  out.lockedAfterPrizeEdit = testBtn.disabled;
+  // 2) 改日期 (form change -> _actRefreshForm)
+  start.dispatchEvent(new w.Event('change', { bubbles: true }));
+  out.lockedAfterDateChange = testBtn.disabled;
+  // 3) 强行派发 click (绕过 disabled): 忙锁必须挡住第二次请求
+  testBtn.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  await wait(30);
+  out.requestsWhileLocked = spinRequests;
+  out.overlayCount = w.document.querySelectorAll('.act-result').length;
+  // 关掉结果卡片 -> finally 释放锁, 按当前合法配置重新点亮
+  w.document.querySelector('[data-act-demo-ok]').click();
+  await wait(60);
+  out.cardClosed = !w.document.querySelector('.act-result');
+  out.unlockedAfterClose = !testBtn.disabled;
+  console.log(JSON.stringify(out));
+})();
+""")
+    assert out["enabledBefore"] is True, out
+    assert out["lockedAfterClick"] is True, out
+    assert out["cardShown"] is True, out
+    assert out["lockedAfterPrizeEdit"] is True, out
+    assert out["lockedAfterDateChange"] is True, out
+    assert out["requestsWhileLocked"] == 1, out
+    assert out["overlayCount"] == 1, out
+    assert out["cardClosed"] is True, out
+    assert out["unlockedAfterClose"] is True, out
+
+
+def test_last_win_highlight_is_scoped_to_activity():
+    """高亮/发光归属上一次抽奖的活动: 换活动重画不能把旧落点套到新转盘上."""
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body><div class="pet-body" id="box"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+w.el = (html) => { const t = w.document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
+const prizesA = [
+  { key: 'p1', label: '10 颗宝石', gems: 10, probability: 50 },
+  { key: 'p2', label: '多谢参与', gems: 0, probability: 50 },
+];
+const prizesB = [
+  { key: 'p1', label: 'A', gems: 3, probability: 34 },
+  { key: 'p2', label: 'B', gems: 4, probability: 33 },
+  { key: 'p3', label: 'C', gems: 5, probability: 33 },
+];
+const actA = () => ({ id: 1, title: 'A', state: 'running', prizes: prizesA,
+  remaining_today: 2, remaining_total: 5 });
+const actB = () => ({ id: 2, title: 'B', state: 'running', prizes: prizesB,
+  remaining_today: 2, remaining_total: 5 });
+let current = actA();
+w.api = async (method, path) => {
+  if (path === '/kid/activities') return { activity: current };
+  if (method === 'POST' && path.endsWith('/spin')) {
+    return { prize: { index: 0, key: 'p1', label: '10 颗宝石', gems: 10 }, balance: 22 };
+  }
+  return {};
+};
+w.toast = () => {};
+w._playGemAnimation = () => Promise.resolve();
+w._reloadPetData = async () => {};
+w.eval(fs.readFileSync(jsPath, 'utf8')
+  + '\n;globalThis.__setActKid = (v) => { _actKid = v; };'
+  + '\n;globalThis.__shrinkSpin = () => { ACT_SPIN.accel = 0.01; ACT_SPIN.decel = 0.02;'
+  + ' ACT_SPIN.settle = 0.01; ACT_SPIN.fallbackMs = 100; };');
+w.__shrinkSpin();
+const box = w.document.getElementById('box');
+const out = {};
+const sectors = () => [...box.querySelectorAll('.act-sector')];
+const activeIdx = () => sectors().findIndex(s => s.classList.contains('is-active'));
+const winIdx = () => sectors().findIndex(s => s.classList.contains('is-win'));
+(async () => {
+  w.__setActKid({ activity: actA() });
+  w.renderActivityKid(box);
+  box.querySelector('[data-act-spin]').click();
+  await new Promise(r => setTimeout(r, 400));
+  out.aActive = activeIdx();
+  out.aWin = winIdx();
+  w.document.querySelector('[data-act-result-ok]').click();
+  await new Promise(r => setTimeout(r, 80));
+
+  // 换活动 B: 旧落点 (index 0) 不能套到 B 上
+  current = actB();
+  w.__setActKid({ activity: actB() });
+  w.renderActivityKid(box);
+  out.bActive = activeIdx();
+  out.bWin = winIdx();
+
+  // 切回活动 A: 属于 A 的高亮照常恢复
+  current = actA();
+  w.__setActKid({ activity: actA() });
+  w.renderActivityKid(box);
+  out.aBackActive = activeIdx();
+  out.aBackWin = winIdx();
+  console.log(JSON.stringify(out));
+})();
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out["aActive"] == 0, out
+    assert out["aWin"] == 0, out
+    assert out["bActive"] == -1, out
+    assert out["bWin"] == -1, out
+    assert out["aBackActive"] == 0, out
+    assert out["aBackWin"] == 0, out
+
+
+def test_reduced_motion_hides_flakes_instead_of_freezing_them():
+    """减少动态效果时飘雪要整片隐藏 —— 只停动画会留下 8 个白点钉在舞台顶边."""
+    css = (ROOT / "app/static/activity.css").read_text(encoding="utf-8")
+    body = re.sub(r"/\*[\s\S]*?\*/", "", css)
+    m = re.search(r"@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{", body)
+    assert m, "缺少 prefers-reduced-motion 降级块"
+    depth = 1
+    i = m.end()
+    while i < len(body) and depth:
+        if body[i] == "{":
+            depth += 1
+        elif body[i] == "}":
+            depth -= 1
+        i += 1
+    block = body[m.end():i - 1]
+    flake_rules = re.findall(r"([^{}]*\.act-flake[^{}]*)\{([^{}]*)\}", block)
+    assert flake_rules, block
+    decls = ";".join(d for _, d in flake_rules)
+    assert re.search(r"display\s*:\s*none", decls), block
+    assert not re.search(r"animation", decls), block
+    # 灯泡只是停闪, 不能跟着一起消失
+    bulb_rules = re.findall(r"([^{}]*\.act-bulb[^{}]*)\{([^{}]*)\}", block)
+    assert bulb_rules and re.search(r"animation\s*:\s*none", ";".join(d for _, d in bulb_rules)), block

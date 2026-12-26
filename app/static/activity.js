@@ -70,7 +70,8 @@ let _actSpinning = false;
 let _actSpinToken = null;  // 一次抽奖意图的幂等键 (请求发出后响应丢了要靠它重试)
 let _actSpinActivityId = null;  // 这个 token 是给哪个活动用的 —— token 全局唯一, 换活动必须换
 // 停稳后要高亮的那一格。开始转之前清空 —— 否则上一轮的高亮会留在转盘上。
-let _actLastWin = null;   // null | { index, gems }
+// 必须带 activity_id: 切换活动 / 重画时只认同一个活动的成绩, 不能把旧落点套到新转盘上。
+let _actLastWin = null;   // null | { activity_id, index, gems }
 
 // ====== 概率与校验 ======
 
@@ -665,7 +666,9 @@ function _actRefreshForm(form) {
     if (btn) btn.disabled = !ok;
   });
   const testBtn = form.querySelector('#act-test-spin');
-  if (testBtn) testBtn.disabled = !prizeOk;
+  // 测试抽奖进行中 (请求 + 转盘演示 + 结果卡片) 锁死按钮: 期间家长改表单也会
+  // 走到这里, 不能把按钮重新点亮 —— 否则能连点开出两个演示浮层。
+  if (testBtn) testBtn.disabled = !prizeOk || !!form._actTestBusy;
   return { prizes, total, prizeOk, dateOk: meta.ok };
 }
 
@@ -883,8 +886,11 @@ function _bindActivityAdmin(root, initialTarget) {
 
   const testBtn = box.querySelector('#act-test-spin');
   if (testBtn) testBtn.addEventListener('click', async () => {
+    if (form._actTestBusy) return;
     const prizes = _actCollectPrizes(form);
     if (!_actIsValid(prizes)) { toast('概率合计必须是 100%'); return; }
+    // 锁记在 form 上, _actRefreshForm 也会读它 —— 演示期间改表单/日期不会解禁按钮。
+    form._actTestBusy = true;
     testBtn.disabled = true;
     try {
       const r = await api('POST', '/kid/activities/admin/test-spin', { prizes });
@@ -895,6 +901,7 @@ function _bindActivityAdmin(root, initialTarget) {
     } catch (e) {
       toast(e.message);
     } finally {
+      form._actTestBusy = false;
       // 请求/演示期间家长可能又改了表单 —— 按当前配置决定按钮该不该亮着。
       testBtn.disabled = !_actIsValid(_actCollectPrizes(form));
     }
@@ -1158,11 +1165,13 @@ function renderActivityKid(box) {
   }
   const left = Math.min(a.remaining_today, a.remaining_total);
   const prizes = a.prizes || [];
+  // 上一轮高亮只属于同一个活动: 换了活动 (id 不同) 不把旧落点套到新转盘上。
+  const lastWin = (_actLastWin && _actLastWin.activity_id === a.id) ? _actLastWin : null;
   box.innerHTML = `
     <div class="act-kid">
       <div class="act-stage">
         ${_actFlakesHtml(8)}
-        <div class="act-wheel-stage">${_actWheelSvgHtml(prizes, _actLastWin ? _actLastWin.index : -1)}</div>
+        <div class="act-wheel-stage">${_actWheelSvgHtml(prizes, lastWin ? lastWin.index : -1)}</div>
         <p class="act-kid__meta">
           今日还可抽 <b>${escapeAttr(String(left))}</b> 次 · 本次活动共 <b>${escapeAttr(String(a.remaining_total))}</b> 次
         </p>
@@ -1172,8 +1181,8 @@ function renderActivityKid(box) {
       <p class="muted act-kid__hint">抽中的宝石会直接发到你的宝石罐里。</p>
     </div>`;
   // 真中奖才发光: 重画时把 .is-win 补回去 (is-active 由 _actWheelSvgHtml 给)。
-  if (_actLastWin && _actLastWin.gems > 0) {
-    const hit = box.querySelectorAll('.act-sector')[_actLastWin.index];
+  if (lastWin && lastWin.gems > 0) {
+    const hit = box.querySelectorAll('.act-sector')[lastWin.index];
     if (hit) hit.classList.add('is-win');
   }
   // 重画后把转盘停回上次的位置 —— 否则每抽一次, 转盘就被"复位"成 0 度,
@@ -1361,7 +1370,7 @@ async function _actSpin(btn) {
       _actBurstConfetti(wheelNow.parentElement);
     }
   }
-  _actLastWin = { index, gems };
+  _actLastWin = { activity_id: a.id, index, gems };
 
   // 转完就刷次数 —— 别等孩子点「收下」才刷, 那之前按钮一直是灰的
   await _actRefreshKid();

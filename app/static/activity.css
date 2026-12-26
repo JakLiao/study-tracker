@@ -65,8 +65,9 @@
   font-size: 13px; font-weight: 700; color: #4a4038;
   background: #f7f1e6; border-radius: 8px; padding: 6px 8px; margin-bottom: 6px;
 }
-.act-prize-row { margin-bottom: 6px; padding: 2px 0; }
-.act-prize-row.is-bad { background: #fdecea; border-radius: 8px; padding: 2px 4px; }
+/* 行与表头必须同水平 padding, 否则 5 列网格整体错开; .is-bad 也不改 padding, 免得标红时跳位。 */
+.act-prize-row { margin-bottom: 6px; padding: 2px 8px; }
+.act-prize-row.is-bad { background: #fdecea; border-radius: 8px; padding: 2px 8px; }
 .act-prize-row.is-bad input { border-color: #c0562f; }
 .act-prize-row input { width: 100%; }
 .act-swatch { display: block; width: 12px; height: 12px; border-radius: 50%; }
@@ -253,7 +254,9 @@
 
 /* 降级: 装饰动效全关, 转盘照转 (结果信息必需)。 */
 @media (prefers-reduced-motion: reduce) {
-  .act-bulb, .act-flake { animation: none; }
+  .act-bulb { animation: none; }
+  /* 只停动画会让 8 片飘雪变成一排停在舞台顶边的白点 —— 降级时整片隐藏。 */
+  .act-flake { display: none; }
   .act-confetti { display: none; }
   .act-wheel.is-fast, .act-wheel.is-mid { filter: none; }
   .act-pointer.is-tick-a, .act-pointer.is-tick-b { animation: none; }
