@@ -6,11 +6,11 @@ kid_streaks 实时算, 不落快照表 —— 撤销完成、改选做、补做�
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Any
 
 from ..db import get_conn
-from . import kid_service
+from . import gem_service, kid_service, shop_service
 
 PAGE_SIZE = 10
 REWARD_ITEM = "energy_stone"
@@ -85,3 +85,50 @@ def get_summary(
     day = today or kid_service.local_today()
     with get_conn() as conn:
         return _summary_from(conn, fam, kid, day, year, month)
+
+
+def claim_page(
+    family_id: int | None = None, child_id: int | None = None,
+    today: date | None = None,
+) -> dict[str, Any]:
+    """拆一页礼物: 可领就插一条 award + 能量石 +1 (同事务); 不能领返回 claimed=None."""
+    fam, kid = kid_service._scope(family_id, child_id)
+    day = today or kid_service.local_today()
+    now = datetime.now(timezone.utc)
+    with kid_service._write_conn(None) as conn:
+        gem_service.lock_child(conn, fam, kid)  # 串行化同一孩子的领奖
+        summary = _summary_from(conn, fam, kid, day)
+        claimed = None
+        if summary["claimable_count"] > 0:
+            page_no = summary["awarded_pages"] + 1
+            cur = conn.execute(
+                "INSERT INTO kid_sticker_awards "
+                "(family_id, child_id, page_no, reward_item, quantity, created_at) "
+                "VALUES (%s, %s, %s, %s, 1, %s) "
+                "ON CONFLICT (family_id, child_id, page_no) DO NOTHING",
+                (fam, kid, page_no, REWARD_ITEM, now),
+            )
+            if cur.rowcount == 1:
+                conn.execute(
+                    "INSERT INTO kid_item_inventory "
+                    "(family_id, child_id, item_key, quantity, updated_at) "
+                    "VALUES (%s, %s, %s, 1, %s) "
+                    "ON CONFLICT (family_id, child_id, item_key) DO UPDATE SET "
+                    "quantity = kid_item_inventory.quantity + EXCLUDED.quantity, "
+                    "updated_at = EXCLUDED.updated_at",
+                    (fam, kid, REWARD_ITEM, now),
+                )
+                owned = conn.execute(
+                    "SELECT quantity FROM kid_item_inventory "
+                    "WHERE family_id = %s AND child_id = %s AND item_key = %s",
+                    (fam, kid, REWARD_ITEM),
+                ).fetchone()
+                claimed = {
+                    "page_no": page_no,
+                    "item_key": REWARD_ITEM,
+                    "item_name": shop_service.SHOP_ITEMS[REWARD_ITEM]["name"],
+                    "quantity": 1,
+                    "owned": int(owned["quantity"]),
+                }
+        after = _summary_from(conn, fam, kid, day)
+        return {"claimed": claimed, "summary": after}

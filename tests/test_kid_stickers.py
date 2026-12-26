@@ -178,3 +178,135 @@ def test_best_streak_comes_from_kid_streaks(app_client):
             (date(2026, 12, 1),),
         )
     assert _summary()["best_streak"] == 8
+
+
+# ====== 2. 集页领奖 (事务 / 幂等 / 并发 / 回退不倒扣) ======
+
+def _claim(today: date = TODAY) -> dict:
+    return sticker_service.claim_page(today=today)
+
+
+def test_claim_before_page_is_full_returns_null(app_client):
+    for i in range(9):
+        _full_day(app_client, date(2026, 11, 1) + timedelta(days=i))
+    resp = _claim()
+    assert resp["claimed"] is None
+    assert resp["summary"]["awarded_pages"] == 0
+    assert resp["summary"]["claimable_count"] == 0
+    assert _energy_owned() == 0
+    assert _award_rows() == []
+
+
+def test_claim_full_page_awards_one_energy_stone_once(app_client):
+    for i in range(10):
+        _full_day(app_client, date(2026, 11, 1) + timedelta(days=i))
+    before = _summary()
+    assert before["page_no"] == 1
+    assert before["page_progress"] == 10
+    assert before["claimable_count"] == 1
+
+    first = _claim()
+    assert first["claimed"] == {
+        "page_no": 1, "item_key": "energy_stone", "item_name": "能量石",
+        "quantity": 1, "owned": 1,
+    }
+    after = first["summary"]
+    assert after["awarded_pages"] == 1
+    assert after["page_no"] == 2
+    assert after["page_progress"] == 0
+    assert after["claimable_count"] == 0
+    assert after["month"] is None
+    assert _energy_owned() == 1
+    assert _award_rows() == [{"page_no": 1, "reward_item": "energy_stone", "quantity": 1}]
+
+    # 同一页再点: 不重复发
+    second = _claim()
+    assert second["claimed"] is None
+    assert _energy_owned() == 1
+    assert len(_award_rows()) == 1
+
+
+def test_twenty_full_days_claim_two_pages_then_null(app_client):
+    for i in range(20):
+        _full_day(app_client, date(2026, 10, 1) + timedelta(days=i))
+    assert _summary()["claimable_count"] == 2
+    r1 = _claim()
+    r2 = _claim()
+    r3 = _claim()
+    assert r1["claimed"]["page_no"] == 1 and r1["claimed"]["owned"] == 1
+    assert r2["claimed"]["page_no"] == 2 and r2["claimed"]["owned"] == 2
+    assert r3["claimed"] is None
+    assert _summary()["awarded_pages"] == 2
+    assert [r["page_no"] for r in _award_rows()] == [1, 2]
+    assert _energy_owned() == 2
+
+
+def test_existing_energy_stones_are_kept_on_claim(app_client):
+    # 隔离库每个用例 TRUNCATE 后 children 是空的: 先落默认家庭/孩子,
+    # 否则下面 INSERT ... SELECT FROM children 选不到行 (插 0 行)。
+    kid_service._scope(None, None)
+    with psycopg.connect(config.DATABASE_URL, row_factory=dict_row) as conn:
+        conn.execute(
+            "INSERT INTO kid_item_inventory (family_id, child_id, item_key, quantity, updated_at) "
+            "SELECT family_id, id, 'energy_stone', 2, NOW() FROM children LIMIT 1"
+        )
+    for i in range(10):
+        _full_day(app_client, date(2026, 11, 1) + timedelta(days=i))
+    resp = _claim()
+    assert resp["claimed"]["owned"] == 3
+    assert _energy_owned() == 3
+
+
+def test_reverting_a_day_after_claim_never_claws_back(app_client):
+    aids = [_full_day(app_client, date(2026, 11, 1) + timedelta(days=i)) for i in range(10)]
+    assert _claim()["claimed"]["page_no"] == 1
+
+    _set_status(app_client, aids[-1], "todo")  # 撤销最后一天那条完成
+    s = _summary()
+    assert s["total_full"] == 9
+    assert s["awarded_pages"] == 1
+    assert s["page_no"] == 2
+    assert s["page_progress"] == 0
+    assert s["claimable_count"] == 0
+    assert _energy_owned() == 1          # 不回收
+    assert _claim()["claimed"] is None
+
+    _set_status(app_client, aids[-1], "done")  # 补回来: total 回到 10, 第 2 页仍是 0/10
+    s2 = _summary()
+    assert s2["total_full"] == 10
+    assert s2["page_progress"] == 0
+    assert s2["claimable_count"] == 0
+
+    _full_day(app_client, date(2026, 11, 11))  # 再攒一枚 -> 第 2 页进度 1/10
+    s3 = _summary()
+    assert s3["total_full"] == 11
+    assert s3["page_progress"] == 1
+    assert s3["claimable_count"] == 0
+
+
+def test_concurrent_claim_awards_only_once(app_client):
+    for i in range(10):
+        _full_day(app_client, date(2026, 11, 1) + timedelta(days=i))
+    barrier = threading.Barrier(2)
+    results: list[dict] = []
+    errors: list[Exception] = []
+
+    def run():
+        try:
+            barrier.wait(timeout=10)
+            results.append(sticker_service.claim_page(today=TODAY))
+        except Exception as e:  # noqa: BLE001 - 收集起来在主线程断言
+            errors.append(e)
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=15)
+
+    assert errors == []
+    claimed = [r["claimed"] for r in results if r["claimed"]]
+    assert len(claimed) == 1, results
+    assert claimed[0]["page_no"] == 1
+    assert len(_award_rows()) == 1
+    assert _energy_owned() == 1
