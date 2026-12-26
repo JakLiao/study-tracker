@@ -1,6 +1,7 @@
 """看板 API.
 
-/board/today  今天的看板 (默认, 无参数)
+/board/today  今天的看板 (默认, 无参数; fallback_rest_day=true 时
+              孩子端在休息日当天无作业会默认回退到最近有作业的日期)
 /board?date=   指定日期的看板, 供看板顶部日期 Tab 切换
 /board/dates   最近 N 个"有作业"的日期 + 轻量统计, 供 Tab 渲染
 """
@@ -47,13 +48,16 @@ def _serialize(board: dict) -> dict:
         "overdue_items": [x.model_dump(mode="json") for x in board["overdue_items"]],
         "training_logs": training_logs,
         "has_data": board["has_data"],
+        "is_rest_day_fallback": board.get("is_rest_day_fallback", False),
     }
 
 
 @router.get("/board/today")
-def board_today() -> dict:
+def board_today(fallback_rest_day: bool = Query(False)) -> dict:
     today = _local_today()
-    return _serialize(assignment_service.build_board_for(today, today))
+    return _serialize(
+        assignment_service.build_today_board(today, fallback_rest_day=fallback_rest_day)
+    )
 
 
 @router.get("/board")

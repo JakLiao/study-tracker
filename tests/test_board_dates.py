@@ -335,3 +335,110 @@ def test_label_relative_to_today():
 def test_list_recent_dates_respects_limit():
     assert assignment_service.list_recent_dates(0) == []
     assert assignment_service.list_recent_dates(-1) == []
+
+
+# ====== 孩子端休息日默认回退 (2026-12-26) ======
+#
+# 用户反馈: 周六孩子打开 #/board 看到空看板, 但老师周五布置的作业
+# 还要做。规则: 周六/周日或法定假期当天没有作业时, 孩子端默认展示
+# 最近一个有作业的日期 (前天/昨天/节前最后一天); 工作日、调休补班日、
+# 当天本来就有作业、或完全没有历史记录时不回退。家长端契约不变。
+
+def test_is_rest_day_covers_weekend_holiday_and_makeup():
+    assert assignment_service.is_rest_day(date(2026, 12, 26)) is True   # 周六
+    assert assignment_service.is_rest_day(date(2026, 12, 27)) is True   # 周日
+    assert assignment_service.is_rest_day(date(2026, 12, 25)) is False  # 周五
+    assert assignment_service.is_rest_day(date(2026, 10, 1)) is True    # 国庆假期
+    assert assignment_service.is_rest_day(date(2026, 10, 10)) is False  # 周六调休补班
+
+
+def test_kid_rest_day_empty_today_falls_back_to_latest_homework(app_client):
+    """周六没作业 -> 孩子端默认落到周五; 不传开关 (家长端) 仍是今天空卡."""
+    sat, fri = date(2026, 12, 26), date(2026, 12, 25)
+    _add(app_client, fri.isoformat(), "周五作业")
+
+    board = assignment_service.build_today_board(sat, fallback_rest_day=True)
+    assert board["date"] == fri
+    assert board["label"] == "昨天"
+    assert board["is_today"] is False
+    assert board["has_data"] is True
+    assert board["is_rest_day_fallback"] is True
+    assert board["by_subject"]["语文"][0].task_name == "周五作业"
+
+    plain = assignment_service.build_today_board(sat)
+    assert plain["date"] == sat
+    assert plain["has_data"] is False
+    assert plain["is_rest_day_fallback"] is False
+
+
+def test_rest_day_fallback_skips_empty_days(app_client):
+    """周日也没作业: 跳过空白的周六, 落到前天周五."""
+    _add(app_client, "2026-12-25", "周五作业")
+    board = assignment_service.build_today_board(date(2026, 12, 27), fallback_rest_day=True)
+    assert board["date"] == date(2026, 12, 25)
+    assert board["label"] == "前天"
+
+
+def test_holiday_fallback_to_last_homework_before_holiday(app_client):
+    """长假期间 (工作日但放假) 同样回退到节前最后一个有作业的日子."""
+    _add(app_client, "2026-09-30", "节前作业")
+    board = assignment_service.build_today_board(date(2026, 10, 5), fallback_rest_day=True)
+    assert board["date"] == date(2026, 9, 30)
+    assert board["is_rest_day_fallback"] is True
+
+
+def test_rest_day_with_today_homework_stays_on_today(app_client):
+    """休息日当天本来就有作业 (如周六兴趣班): 不回退."""
+    _add(app_client, "2026-12-26", "周六作业")
+    _add(app_client, "2026-12-25", "周五作业")
+    board = assignment_service.build_today_board(date(2026, 12, 26), fallback_rest_day=True)
+    assert board["date"] == date(2026, 12, 26)
+    assert board["is_today"] is True
+    assert board["is_rest_day_fallback"] is False
+
+
+def test_weekday_empty_today_does_not_fall_back(app_client):
+    """工作日没作业不回退: 避免把"今天没布置"误看成昨天的作业."""
+    _add(app_client, "2026-12-23", "周三作业")
+    board = assignment_service.build_today_board(date(2026, 12, 24), fallback_rest_day=True)
+    assert board["date"] == date(2026, 12, 24)
+    assert board["has_data"] is False
+    assert board["is_rest_day_fallback"] is False
+
+
+def test_makeup_saturday_does_not_fall_back(app_client):
+    """调休补班的周六要上学, 不算休息日, 不回退."""
+    _add(app_client, "2026-10-09", "周五作业")
+    board = assignment_service.build_today_board(date(2026, 10, 10), fallback_rest_day=True)
+    assert board["date"] == date(2026, 10, 10)
+    assert board["is_rest_day_fallback"] is False
+
+
+def test_rest_day_without_any_history_stays_today(app_client):
+    """没有任何更早的作业记录时保持今天空看板, 不报错."""
+    board = assignment_service.build_today_board(date(2026, 12, 26), fallback_rest_day=True)
+    assert board["date"] == date(2026, 12, 26)
+    assert board["has_data"] is False
+    assert board["is_rest_day_fallback"] is False
+
+
+def test_board_today_api_fallback_param(app_client, monkeypatch):
+    """接口: fallback_rest_day=true 才回退; 不带参数仍是今天 (家长端不变)."""
+    from app.routers import board as board_router
+
+    sat, fri = date(2026, 12, 26), date(2026, 12, 25)
+    _add(app_client, fri.isoformat(), "周五作业")
+    monkeypatch.setattr(board_router, "_local_today", lambda: sat)
+
+    r = app_client.get("/api/board/today", params={"fallback_rest_day": "true"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["date"] == fri.isoformat()
+    assert body["is_today"] is False
+    assert body["has_data"] is True
+    assert body["is_rest_day_fallback"] is True
+
+    plain = app_client.get("/api/board/today").json()
+    assert plain["date"] == sat.isoformat()
+    assert plain["has_data"] is False
+    assert plain["is_rest_day_fallback"] is False

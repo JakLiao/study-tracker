@@ -500,6 +500,7 @@ function switchTab(name, opts) {
     // 回到看板时重置到最新一天, 否则家长会停在几天前的那天上,
     // 以为"今天的作业怎么不见了"。
     _boardDate = null;
+    _boardAutoFallback = false;
     loadBoard({ resetScroll: true });
   }
   // 日历与详情一起加载。保留 _calYear/_calMonth, 切走再切回时
@@ -600,6 +601,9 @@ function boardScroller() {
 // 当前看的是哪一天 (null = 最近一个有作业的日期, 由后端决定)。
 // 记录它是为了让"录入后跳回看板"仍然落在用户刚看的那一天上。
 let _boardDate = null;
+// 这次落到的日期是不是孩子端休息日自动回退来的 (仅用于日期栏提示文案;
+// 用户手动点 Tab 就清掉, 免得把手动翻页也说成"默认显示")。
+let _boardAutoFallback = false;
 
 async function loadBoardDateTabs() {
   const box = document.getElementById('board-date-tabs');
@@ -624,6 +628,7 @@ async function loadBoardDateTabs() {
       b.addEventListener('click', () => {
         if (d.date === _boardDate) return;
         _boardDate = d.date;
+        _boardAutoFallback = false;   // 手动选日期, 不再是"休息日默认回退"
         loadBoard({ resetScroll: true });  // 换日期后回到顶部, 否则会停在新日期的半截位置
       });
       box.appendChild(b);
@@ -635,7 +640,15 @@ async function loadBoardDateTabs() {
     // 放在第一位, 用日期比就会永远不触发。
     const t = dates.find(d => d.is_today);
     if (t && !t.has_data) {
-      box.appendChild(el(`<span class="date-tab-hint">今天没有作业, 下面是最近有记录的日子</span>`));
+      // 孩子端休息日 (周末/法定假期) 今天没作业时, 默认落到最近有作业的
+      // 那一天 (2026-12-26 用户反馈: 周六打开是空的, 周五布置的作业
+      // 却看不到)。提示要说明"为什么显示的不是今天", 否则孩子会以为
+      // 看板坏了; 家长端仍保持原提示, 今天那张空卡仍然默认高亮。
+      const selected = dates.find(d => d.date === active);
+      const hint = (_boardAutoFallback && selected && !selected.is_today)
+        ? `今天没有作业，默认显示${selected.label}的作业`
+        : '今天没有作业, 下面是最近有记录的日子';
+      box.appendChild(el(`<span class="date-tab-hint">${hint}</span>`));
     }
     return dates;
   } catch (e) {
@@ -653,11 +666,20 @@ async function loadBoard(opts) {
   // 只有首屏 (容器还是空的) 才需要这一行占位。
   if (!root.firstElementChild) root.innerHTML = '<p class="muted">加载中…</p>';
   try {
-    const b = await api('GET', _boardDate ? `/board?date=${_boardDate}` : '/board/today');
+    // 孩子端休息日当天没作业时, 让后端默认回退到最近有作业的日期
+    // (周六/周日/法定假期, 调休补班日不算)。家长端不传: 家长要看到
+    // "今天"在第一位, 才能录入当天作业或确认今天真的没作业。
+    const boardUrl = _boardDate
+      ? `/board?date=${_boardDate}`
+      : (isKidRole() ? '/board/today?fallback_rest_day=true' : '/board/today');
+    const b = await api('GET', boardUrl);
     // 首次进入时锁定到后端返回的实际日期, 避免重复请求同一天。
     // 必须在渲染 Tab 之前定下来: Tab 的高亮跟着 _boardDate 走, 先画 Tab
     // 再赋值会让深色底停在"第一张"而不是正文真正展示的那一天。
-    if (!_boardDate) _boardDate = b.date;
+    if (!_boardDate) {
+      _boardDate = b.date;
+      _boardAutoFallback = !!b.is_rest_day_fallback;
+    }
     // M4 训练打卡: 看板一次带回当天每条任务的打卡记录 (键为 assignment_id),
     // 挂到 item 上让行内直接渲染"练了多久 / 几组 × 几次", 不必逐行请求。
     const tlogs = b.training_logs || {};

@@ -359,6 +359,22 @@ def _school_calendar_tables() -> tuple[dict[str, str], dict[str, str]]:
     return holidays, makeup
 
 
+def is_rest_day(d: date) -> bool:
+    """是否休息日 (不上学): 法定假期或普通周末.
+
+    判定顺序与复盘页 classify_day / 月历角标一致: 假期 > 调休 > 周末。
+    调休补班的周末要上学, 不能算休息日 —— 否则孩子端会把补班日当假期,
+    默认翻回前一天, 漏掉当天老师布置的作业。
+    """
+    holidays, makeup = _school_calendar_tables()
+    ds = d.isoformat()
+    if ds in holidays:
+        return True
+    if ds in makeup:
+        return False
+    return d.weekday() >= 5
+
+
 def _next_school_day(d: date) -> date:
     """d 之后第一个上学的日子.
 
@@ -988,6 +1004,23 @@ def list_recent_dates(limit: int = 3, today: date | None = None) -> list[dict]:
     return out
 
 
+def latest_recorded_date_before(day: date) -> date | None:
+    """day 之前最近一个"有作业"的日期, 没有则 None.
+
+    供孩子端休息日回退使用: 周六打开看板时今天没有作业, 默认落到周五
+    (或假期前最后一个有作业的日子), 而不是停在空白页。
+    """
+    family_id = default_family_id()
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT MAX(due_date) AS d FROM assignments "
+            "WHERE family_id = %s AND due_date < %s",
+            (family_id, day),
+        ).fetchone()
+    raw = row["d"] if row else None
+    return _as_date(raw) if raw else None
+
+
 _WEEKDAYS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
 
@@ -1099,12 +1132,27 @@ def build_board_for(d: date, today: date | None = None) -> dict:
         "upcoming_deadlines": upcoming,
         "overdue_items": overdue,
         "has_data": len(rows) > 0,
+        # 孩子端休息日无作业时默认回退到了更早的日期 (见 build_today_board)
+        "is_rest_day_fallback": False,
     }
 
 
-def build_today_board(today: date) -> dict:
-    """今天的看板. 保留此函数以兼容既有调用方."""
-    return build_board_for(today, today)
+def build_today_board(today: date, fallback_rest_day: bool = False) -> dict:
+    """今天的看板. 保留此函数以兼容既有调用方.
+
+    fallback_rest_day=True 时 (孩子端): 若今天是休息日 (周末/法定假期,
+    不含调休补班) 且今天没有作业, 默认展示最近一个有作业的日期。
+    2026-12-26 用户反馈: 周六孩子打开看板是空的, 但老师周五布置的
+    作业还要做, 应该直接看到周五的作业。工作日、今天有作业、或更早
+    没有任何记录时都不回退, 保持今天原样。
+    """
+    board = build_board_for(today, today)
+    if fallback_rest_day and not board["has_data"] and is_rest_day(today):
+        prev = latest_recorded_date_before(today)
+        if prev is not None:
+            board = build_board_for(prev, today)
+            board["is_rest_day_fallback"] = True
+    return board
 
 
 def parse_date_param(s: str) -> date:

@@ -273,7 +273,7 @@ npm run test:js
 | PATCH | `/api/assignments/{id}/optional` | 改选做标记 |
 | PATCH | `/api/assignments/{id}` | 编辑字段 |
 | DELETE | `/api/assignments/{id}` | 删除 |
-| GET | `/api/board/today` | 今日看板 |
+| GET | `/api/board/today` | 今日看板（`?fallback_rest_day=true` 供孩子端：周末/假期当天无作业时默认回退到最近有作业的日期） |
 | GET | `/api/board?date=YYYY-MM-DD` | 指定日期看板 |
 | GET | `/api/board/dates?limit=3` | 最近 N 个日期，**"今天"永远在第一位** |
 
