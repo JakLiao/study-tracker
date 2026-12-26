@@ -1894,3 +1894,77 @@ const out = {};
     assert "is-tick-a" not in out["pointerClasses"] and "is-tick-b" not in out["pointerClasses"], out
     assert "is-spinning" not in out["wrapClasses"], out
     assert out["survivedMissingWheel"] is True, out
+
+
+def test_wheel_marquee_lights_and_tick_during_spin():
+    """灯圈在转盘 SVG **之外** (固定不转), 24 颗; 转动期间指针会被拨、速度档位会切.
+
+    「指针被拨过」用轮询而不是固定延时断言 —— 动画时长一改, 固定延时就会 flaky。
+    """
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body><div class="act-kid" id="box"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s || '');
+w.el = (html) => { const t = w.document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
+w.eval(fs.readFileSync(jsPath, 'utf8')
+  + '\n;globalThis.__svg = _actWheelSvgHtml;'
+  + '\n;globalThis.__run = _actRunSpin;'
+  + '\n;globalThis.__cfg = ACT_SPIN;');
+const box = w.document.getElementById('box');
+const prizes = [
+  { key: 'p1', label: 'A', gems: 1 }, { key: 'p2', label: 'B', gems: 2 },
+  { key: 'p3', label: 'C', gems: 3 }, { key: 'p4', label: 'D', gems: 4 },
+];
+box.innerHTML = w.__svg(prizes, -1);
+const out = {};
+out.hasLights = !!box.querySelector('.act-lights');
+out.bulbs = box.querySelectorAll('.act-lights .act-bulb').length;
+out.bulbsInsideWheel = box.querySelectorAll('.act-wheel .act-bulb').length;
+out.outerKept = !!box.querySelector('.act-wheel__outer');
+out.hubDotKept = !!box.querySelector('.act-wheel__hub-dot');
+out.lightsSiblingOfWheel = box.querySelector('.act-lights').parentElement
+  === box.querySelector('.act-wheel').parentElement;
+
+// 拉长一点时长, 轮询才有窗口看到中间态
+w.__cfg.accel = 0.05; w.__cfg.decel = 0.5; w.__cfg.settle = 0.05; w.__cfg.fallbackMs = 300;
+const wheel = box.querySelector('.act-wheel');
+const ptr = box.querySelector('.act-pointer');
+let sawTick = false, sawFast = false;
+const iv = setInterval(() => {
+  if (ptr.classList.contains('is-tick-a') || ptr.classList.contains('is-tick-b')) sawTick = true;
+  if (wheel.classList.contains('is-fast')) sawFast = true;
+}, 2);
+(async () => {
+  await w.__run({ from: 0, to: 3600, seg: 90 });
+  clearInterval(iv);
+  out.sawTick = sawTick;
+  out.sawFast = sawFast;
+  out.cleanedWheel = !wheel.classList.contains('is-fast') && !wheel.classList.contains('is-mid');
+  out.cleanedPointer = !ptr.classList.contains('is-tick-a') && !ptr.classList.contains('is-tick-b');
+  out.finalTransform = wheel.style.transform;
+  console.log(JSON.stringify(out));
+})();
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out["hasLights"] is True, out
+    assert out["bulbs"] == 24, out
+    assert out["bulbsInsideWheel"] == 0, out
+    assert out["outerKept"] is True and out["hubDotKept"] is True, out
+    assert out["lightsSiblingOfWheel"] is True, out
+    assert out["sawTick"] is True, out
+    assert out["sawFast"] is True, out
+    assert out["cleanedWheel"] is True, out
+    assert out["cleanedPointer"] is True, out
+    assert out["finalTransform"] == "rotate(3600deg)", out

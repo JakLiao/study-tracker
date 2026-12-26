@@ -127,6 +127,32 @@
 .act-wheel-wrap { position: relative; width: min(320px, 82vw); margin: 0 auto; }
 /* 转动由 activity.js 的 _actRunSpin 逐帧驱动, 不要在这里加 transition —— 两条会打架。 */
 .act-wheel { width: 100%; display: block; }
+.act-wheel { will-change: transform; }
+/* 速度档位: 高速段叠轻微模糊 + 光晕, 低速段撤掉。 */
+.act-wheel.is-fast { filter: blur(.5px) drop-shadow(0 0 10px rgba(255, 215, 94, .55)); }
+.act-wheel.is-mid { filter: drop-shadow(0 0 6px rgba(255, 215, 94, .35)); }
+
+/* 跑马灯: 独立一层, 比转盘大一圈 (inset:-6%), 固定不转。 */
+.act-lights { position: absolute; inset: -6%; pointer-events: none; }
+.act-bulb { fill: #ffd75e; animation: act-bulb 1.2s ease-in-out infinite; animation-delay: calc(var(--i) * -50ms); }
+.act-bulb:nth-child(even) { fill: #fff7d6; }
+.act-wheel-wrap.is-spinning .act-bulb { animation-duration: .4s; }
+@keyframes act-bulb { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+
+/* 指针拨动: 两个等价 keyframes 交替挂, 交替类名即可重启动画。 */
+.act-pointer { transform-origin: 50% 100%; }
+.act-pointer.is-tick-a { animation: act-tick-a .12s ease-out; }
+.act-pointer.is-tick-b { animation: act-tick-b .12s ease-out; }
+@keyframes act-tick-a {
+  0% { transform: translateX(-50%) rotate(0); }
+  35% { transform: translateX(-50%) rotate(-14deg); }
+  100% { transform: translateX(-50%) rotate(0); }
+}
+@keyframes act-tick-b {
+  0% { transform: translateX(-50%) rotate(0); }
+  35% { transform: translateX(-50%) rotate(-14deg); }
+  100% { transform: translateX(-50%) rotate(0); }
+}
 /* 圣诞主题: 扇区颜色由 SVG 内联 fill 给出 (CSS 的 fill 会盖掉属性值),
    这里只负责描边、轮毂、指针这些装饰。 */
 .act-sector { stroke: #fffdf8; stroke-width: 1.2; }

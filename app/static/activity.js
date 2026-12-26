@@ -254,6 +254,9 @@ function _actRunSpin(opts) {
   const total = ACT_SPIN.accel + ACT_SPIN.decel + ACT_SPIN.settle;
   return new Promise(resolve => {
     let done = false;
+    let prevDeg = from;
+    let prevT = 0;
+    let prevTier = 'idle';
     const t0 = _actNowMs();
     const finish = () => {
       if (done) return;
@@ -279,8 +282,30 @@ function _actRunSpin(opts) {
       if (wheel) {
         wheel.style.transform = `rotate(${deg.toFixed(2)}deg)`;
         const wrap = wheel.parentElement;
-        if (wrap) wrap.classList.add('is-spinning');
+        if (wrap) {
+          wrap.classList.add('is-spinning');
+          // 指针拨动: 扇区边界越过指针时拨一下。
+          // 两个等价 keyframes 交替挂 —— 交替类名即可重启动画, 不需要 offsetWidth reflow hack。
+          if (_actTickCount(prevDeg, deg, seg) > 0) {
+            const ptr = wrap.querySelector('.act-pointer');
+            if (ptr) {
+              const next = ptr.classList.contains('is-tick-a') ? 'is-tick-b' : 'is-tick-a';
+              ptr.classList.remove('is-tick-a', 'is-tick-b');
+              ptr.classList.add(next);
+            }
+          }
+        }
+        // 速度档位: 只在档位变化时写 DOM, 不每帧改 style。
+        const dt = t - prevT;
+        const tier = _actSpeedTier(dt > 0 ? Math.abs(deg - prevDeg) / dt : 0);
+        if (tier !== prevTier) {
+          wheel.classList.toggle('is-fast', tier === 'fast');
+          wheel.classList.toggle('is-mid', tier === 'mid');
+          prevTier = tier;
+        }
       }
+      prevDeg = deg;
+      prevT = t;
       if (t >= total) { finish(); return; }
       requestAnimationFrame(frame);
     };
@@ -1013,6 +1038,15 @@ function _actWheelSvgHtml(prizes, activeIndex) {
   const font = n <= 6 ? 12 : (n <= 9 ? 10 : 9);
   let paths = '';
   let texts = '';
+  // 跑马灯: 24 颗灯泡沿外圈排布。**独立 SVG 层, 不放进 .act-wheel** ——
+  // 跑马灯固定在外圈, 跟着转盘转会转晕; 放进转盘 SVG 也会被它的 transform 带走。
+  // 元素用 inset:-6% 比转盘大一圈, 灯泡落在红虚线外环之外, 不与它重叠。
+  const BULBS = 24;
+  let bulbs = '';
+  for (let k = 0; k < BULBS; k++) {
+    const [bx, by] = _actPolar(cx, cy, 97, (k * 360) / BULBS);
+    bulbs += `<circle class="act-bulb" cx="${bx.toFixed(2)}" cy="${by.toFixed(2)}" r="2.6" style="--i:${k}"></circle>`;
+  }
   list.forEach((p, i) => {
     const a1 = i * seg;
     const a2 = (i + 1) * seg;
@@ -1048,6 +1082,7 @@ function _actWheelSvgHtml(prizes, activeIndex) {
         <circle cx="100" cy="100" r="14" class="act-wheel__hub"></circle>
         <circle cx="100" cy="100" r="4" class="act-wheel__hub-dot"></circle>
       </svg>
+      <svg class="act-lights" viewBox="0 0 200 200" aria-hidden="true">${bulbs}</svg>
       <span class="act-pointer" aria-hidden="true"></span>
       <span class="act-snow act-snow--1" aria-hidden="true"></span>
       <span class="act-snow act-snow--2" aria-hidden="true"></span>
