@@ -851,7 +851,9 @@ function renderKidDayDetail(root, d, items) {
     root.appendChild(el('<div class="kid-empty"><p class="kid-empty__text">这天没有作业</p></div>'));
     return;
   }
-  const refresh = () => loadList(d);
+  // 孩子端点「完成」后贴纸要立刻贴上、收集条 +1: 有 refreshCalendarDetail 就
+  // 走它 (日历 + 摘要 + 详情一起刷); 只抠 dual.js 的单测环境里它不存在, 退回 loadList。
+  const refresh = () => (typeof refreshCalendarDetail === 'function' ? refreshCalendarDetail() : loadList(d));
   const required = items.filter(i => !i.is_optional);
   const optional = items.filter(i => i.is_optional);
   if (required.length) {

@@ -556,3 +556,37 @@ def test_parent_ui_unchanged(parent_ui):
     assert parent_ui["stickerCells"] == 0
     assert "all-done" in parent_ui["parentCellClass"]
     assert parent_ui["parentHasBadge"] is True
+
+@pytest.fixture(scope="module")
+def refresh_ui() -> dict:
+    return _run_ui("refresh")
+
+
+@needs_jsdom
+def test_refresh_ui_click_done_shows_sticker_and_pop(refresh_ui):
+    assert refresh_ui["beforeFull"] is False
+    assert refresh_ui["beforeAria"] == "2026-12-26 贴纸位"
+    assert refresh_ui["beforePop"] is False
+    assert refresh_ui["beforePage"] == "第 1 页 · 已集 9/10"
+    assert refresh_ui["detailHasDone"] is True
+
+    assert refresh_ui["afterFull"] is True
+    assert refresh_ui["afterPop"] is True                      # 首次渲染不播, 这一步才播
+    assert refresh_ui["afterAria"] == "2026-12-26 贴好啦"
+    assert refresh_ui["afterPage"] == "第 1 页 · 已集 10/10"
+    assert refresh_ui["afterClaimBtn"] is True                 # 集满 → 出现「拆礼物」
+    assert "完成啦" in (refresh_ui["afterDoneLabel"] or "")
+
+
+@needs_jsdom
+def test_refresh_ui_request_order(refresh_ui):
+    log = refresh_ui["log"]
+    assert log, "点完成后不应一个请求都没有"
+    assert log[0].startswith("PATCH /api/assignments/901/status"), log
+    tail = log[1:]
+    assert not any(x.startswith("PATCH") for x in tail), f"只该点一次完成: {tail}"
+    assert any("/assignments/calendar" in x for x in tail), tail
+    assert any("/kid/stickers/summary" in x for x in tail), tail
+    assert any("/assignments?date=2026-12-26" in x for x in tail), tail
+    assert refresh_ui["calHitsAfter"] >= 1
+    assert refresh_ui["summaryHitsAfter"] >= 1

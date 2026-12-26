@@ -4024,7 +4024,14 @@ function renderDayDetail(root, d, items) {
 function refreshCalendarDetail() {
   const cal = _calData
     ? api('GET', `/assignments/calendar?year=${_calYear}&month=${_calMonth}`)
-        .then(r => { _calData = r; renderCalendar(); })
+        .then(async r => {
+          _calData = r;
+          if (isKidRole() && typeof loadKidStickerBook === 'function') {
+            // 孩子端: 贴纸与收集条要跟着作业状态一起变 —— 先刷新摘要再画 (失败不影响日历)
+            await loadKidStickerBook(r.year, r.month);
+          }
+          renderCalendar();
+        })
         .catch(() => {})
     : Promise.resolve();
   return Promise.all([cal, loadList(_calSelected)]);
