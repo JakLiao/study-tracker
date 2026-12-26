@@ -69,6 +69,8 @@ let _actWheelTurns = 0;    // 转盘累计角度 (度)
 let _actSpinning = false;
 let _actSpinToken = null;  // 一次抽奖意图的幂等键 (请求发出后响应丢了要靠它重试)
 let _actSpinActivityId = null;  // 这个 token 是给哪个活动用的 —— token 全局唯一, 换活动必须换
+// 停稳后要高亮的那一格。开始转之前清空 —— 否则上一轮的高亮会留在转盘上。
+let _actLastWin = null;   // null | { index, gems }
 
 // ====== 概率与校验 ======
 
@@ -1127,7 +1129,7 @@ function renderActivityKid(box) {
   const prizes = a.prizes || [];
   box.innerHTML = `
     <div class="act-kid">
-      <div class="act-wheel-stage">${_actWheelSvgHtml(prizes, -1)}</div>
+      <div class="act-wheel-stage">${_actWheelSvgHtml(prizes, _actLastWin ? _actLastWin.index : -1)}</div>
       <p class="act-kid__meta">
         今日还可抽 <b>${escapeAttr(String(left))}</b> 次 · 本次活动共 <b>${escapeAttr(String(a.remaining_total))}</b> 次
       </p>
@@ -1135,12 +1137,35 @@ function renderActivityKid(box) {
         ${left > 0 ? '' : 'disabled'}>${left > 0 ? '抽一次' : '次数已用完'}</button>
       <p class="muted act-kid__hint">抽中的宝石会直接发到你的宝石罐里。</p>
     </div>`;
+  // 真中奖才发光: 重画时把 .is-win 补回去 (is-active 由 _actWheelSvgHtml 给)。
+  if (_actLastWin && _actLastWin.gems > 0) {
+    const hit = box.querySelectorAll('.act-sector')[_actLastWin.index];
+    if (hit) hit.classList.add('is-win');
+  }
   // 重画后把转盘停回上次的位置 —— 否则每抽一次, 转盘就被"复位"成 0 度,
   // 看起来像自己弹回去了。
   const wheel = box.querySelector('.act-wheel');
   if (wheel && _actWheelTurns) wheel.style.transform = `rotate(${_actWheelTurns}deg)`;
   const btn = box.querySelector('[data-act-spin]');
   if (btn) btn.addEventListener('click', (ev) => _actSpin(ev.currentTarget));
+}
+
+// 从转盘中心喷一把彩带。纯 CSS 动画: 24 片 <i>, 每片的抛射方向/旋转/时长/延迟
+// 由 CSS 变量给, 数值全部程序生成 (toFixed / Math.round), 不拼任何用户输入。
+// 容器挂在 .act-wheel-wrap 上 (与转盘平级) —— 放进转盘里会跟着一起转。
+// 1.7s 后自己移除, 不依赖 animationend (jsdom 不触发)。
+function _actBurstConfetti(wrap) {
+  if (!wrap) return;
+  const rnd = (a, b) => (a + Math.random() * (b - a)).toFixed(1);
+  let html = '';
+  for (let i = 0; i < 24; i++) {
+    html += `<i style="--dx:${rnd(-170, 170)}px;--dy:${rnd(-150, 110)}px;`
+      + `--rot:${rnd(-540, 540)}deg;--dur:${rnd(1.1, 1.6)}s;--delay:${rnd(0, 0.18)}s;`
+      + `--hue:${Math.round(Math.random() * 360)}"></i>`;
+  }
+  const layer = el(`<div class="act-confetti" aria-hidden="true">${html}</div>`);
+  wrap.appendChild(layer);
+  setTimeout(() => layer.remove(), 1700);
 }
 
 // 抽中后的结果卡片: 转盘停住, 等孩子点「确认领取」。
@@ -1154,7 +1179,7 @@ function _actShowResult(prize) {
   const win = gems > 0;
   const overlay = el(`
     <div class="act-result-overlay">
-      <div class="act-result" role="dialog" aria-modal="true" aria-label="抽奖结果">
+      <div class="act-result${win ? '' : ' is-blank'}" role="dialog" aria-modal="true" aria-label="抽奖结果">
         <svg class="act-result__ico" viewBox="0 0 48 48" width="46" height="46" aria-hidden="true">
           <path d="M24 4 38 16 24 44 10 16Z" fill="${win ? '#2f9e44' : '#b71c1c'}"
                 stroke="${win ? '#1b5e20' : '#8e1d1d'}" stroke-width="2" stroke-linejoin="round"/>
@@ -1189,6 +1214,9 @@ async function _actSpin(btn) {
   if (_actSpinning) return;
   const host = btn ? btn.closest('.pet-body') : null;
   _actSpinning = true;
+  _actLastWin = null;   // 开始转之前清掉上一轮的高亮
+  document.querySelectorAll('.act-kid .act-sector.is-active, .act-kid .act-sector.is-win')
+    .forEach(s => s.classList.remove('is-active', 'is-win'));
   if (btn) btn.disabled = true;
 
   // 家长可能在活动进行中改奖品 —— 抽奖前先同步一次, 让转盘上画的格子
@@ -1257,12 +1285,24 @@ async function _actSpin(btn) {
   _actWheelTurns = to;
   await _actRunSpin({ from, to, seg: 360 / count });
 
+  // 停稳: 标出停在哪一格 (无论中不中奖), 真中奖才发光 + 喷彩带。
+  const gems = Number(prize.gems) || 0;
+  const wheelNow = document.querySelector('.act-kid .act-wheel');
+  if (wheelNow) {
+    const hit = wheelNow.querySelectorAll('.act-sector')[index];
+    if (hit) hit.classList.add('is-active');
+    if (gems > 0) {
+      if (hit) hit.classList.add('is-win');
+      _actBurstConfetti(wheelNow.parentElement);
+    }
+  }
+  _actLastWin = { index, gems };
+
   // 转完就刷次数 —— 别等孩子点「收下」才刷, 那之前按钮一直是灰的
   await _actRefreshKid();
 
   // 中奖结果先停住 —— 等孩子点「确认领取」再播到账动画。
   // 服务端在 spin 成功那一刻就已经入账了, 这里控制的是"什么时候宣布"。
-  const gems = Number(prize.gems) || 0;
   if (gems > 0) {
     // 待领取记录现在就写上 —— 万一孩子直接关掉标签页, 下次打开还能领。
     _actWritePending({ activity_id: a.id, index, key: prize.key || '', label: prize.label || '', gems });

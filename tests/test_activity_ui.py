@@ -1968,3 +1968,95 @@ const iv = setInterval(() => {
     assert out["cleanedWheel"] is True, out
     assert out["cleanedPointer"] is True, out
     assert out["finalTransform"] == "rotate(3600deg)", out
+
+
+def test_win_sector_highlights_and_confetti_only_on_win():
+    """停稳后中奖格高亮 (当前真实抽奖传 -1, 从不高亮), 彩带只在真中奖时喷.
+
+    停在哪一格**无论中不中奖都要标出来** (.is-active); 发光脉冲 (.is-win) 只给真中奖,
+    否则「多谢参与」那一格也会金光闪闪。
+    """
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body><div class="pet-body" id="box"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+w.el = (html) => { const t = w.document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
+const prizes = [
+  { key: 'p1', label: '10 颗宝石', gems: 10, probability: 50 },
+  { key: 'p2', label: '多谢参与', gems: 0, probability: 50 },
+];
+let spinResp = null;
+const activity = () => ({ id: 1, title: 't', state: 'running', prizes: prizes,
+  remaining_today: 2, remaining_total: 5 });
+w.api = async (method, path) => {
+  if (path === '/kid/activities') return { activity: activity() };
+  if (method === 'POST' && path.endsWith('/spin')) return spinResp;
+  return {};
+};
+w.toast = () => {};
+w._playGemAnimation = () => Promise.resolve();
+w._reloadPetData = async () => {};
+w.eval(fs.readFileSync(jsPath, 'utf8')
+  + '\n;globalThis.__setActKid = (v) => { _actKid = v; };'
+  + '\n;globalThis.__shrinkSpin = () => { ACT_SPIN.accel = 0.01; ACT_SPIN.decel = 0.02;'
+  + ' ACT_SPIN.settle = 0.01; ACT_SPIN.fallbackMs = 100; };');
+w.__shrinkSpin();
+const box = w.document.getElementById('box');
+const out = {};
+const sectors = () => [...box.querySelectorAll('.act-sector')];
+const closeCard = async () => {
+  const ok = w.document.querySelector('[data-act-result-ok]');
+  if (ok) ok.click();
+  await new Promise(r => setTimeout(r, 60));
+};
+(async () => {
+  // --- 中奖 (index 0) ---
+  w.__setActKid({ activity: activity() });
+  w.renderActivityKid(box);
+  spinResp = { prize: { index: 0, key: 'p1', label: '10 颗宝石', gems: 10 }, balance: 22 };
+  box.querySelector('[data-act-spin]').click();
+  await new Promise(r => setTimeout(r, 400));
+  out.winActiveIdx = sectors().findIndex(s => s.classList.contains('is-active'));
+  out.winHasGlow = sectors()[0].classList.contains('is-win');
+  out.winConfetti = !!box.querySelector('.act-confetti');
+  out.winConfettiCount = box.querySelectorAll('.act-confetti > i').length;
+  out.winCardBlank = !!w.document.querySelector('.act-result.is-blank');
+  await closeCard();
+  await new Promise(r => setTimeout(r, 60));
+
+  // --- 未中奖 (index 1) ---
+  w.__setActKid({ activity: activity() });
+  w.renderActivityKid(box);
+  spinResp = { prize: { index: 1, key: 'p2', label: '多谢参与', gems: 0 }, balance: 22 };
+  box.querySelector('[data-act-spin]').click();
+  await new Promise(r => setTimeout(r, 400));
+  out.loseActiveIdx = sectors().findIndex(s => s.classList.contains('is-active'));
+  out.loseHasGlow = sectors()[1].classList.contains('is-win');
+  out.loseConfetti = !!box.querySelector('.act-confetti');
+  out.loseCardBlank = !!w.document.querySelector('.act-result.is-blank');
+  await closeCard();
+  console.log(JSON.stringify(out));
+})();
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out["winActiveIdx"] == 0, out
+    assert out["winHasGlow"] is True, out
+    assert out["winConfetti"] is True, out
+    assert out["winConfettiCount"] == 24, out
+    assert out["winCardBlank"] is False, out
+    assert out["loseActiveIdx"] == 1, out
+    assert out["loseHasGlow"] is False, out
+    assert out["loseConfetti"] is False, out
+    assert out["loseCardBlank"] is True, out

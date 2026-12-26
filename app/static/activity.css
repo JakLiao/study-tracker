@@ -156,7 +156,36 @@
 /* 圣诞主题: 扇区颜色由 SVG 内联 fill 给出 (CSS 的 fill 会盖掉属性值),
    这里只负责描边、轮毂、指针这些装饰。 */
 .act-sector { stroke: #fffdf8; stroke-width: 1.2; }
-.act-sector.is-active { stroke-width: 2.5; filter: brightness(1.06); }
+/* 中奖格: 描边标位置 (无论中不中奖); 发光脉冲只给真中奖。 */
+.act-sector.is-active { stroke: #fffdf8; stroke-width: 3; }
+.act-sector.is-active.is-win {
+  filter: drop-shadow(0 0 6px #ffd75e) brightness(1.08);
+  animation: act-win-pulse .9s ease-in-out 2;
+}
+@keyframes act-win-pulse {
+  0%, 100% { filter: drop-shadow(0 0 4px #ffd75e) brightness(1.04); }
+  50% { filter: drop-shadow(0 0 10px #ffd75e) brightness(1.14); }
+}
+
+/* 彩带: 挂在 .act-wheel-wrap 上, overflow 必须 visible —— 粒子要能飞出 wrap。 */
+.act-confetti { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 2; }
+.act-confetti > i {
+  position: absolute; left: 50%; top: 50%;
+  width: 8px; height: 10px; border-radius: 2px;
+  background: hsl(var(--hue), 80%, 60%);
+  animation: act-confetti var(--dur) ease-out var(--delay) both;
+}
+@keyframes act-confetti {
+  0% { transform: translate(-50%, -50%) rotate(0deg) scale(.6); opacity: 1; }
+  60% {
+    transform: translate(calc(-50% + var(--dx) * .8), calc(-50% + var(--dy) - 30px)) rotate(var(--rot)) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) rotate(calc(var(--rot) * 1.6)) scale(.9);
+    opacity: 0;
+  }
+}
 .act-sector-text { font-weight: 700; }
 .act-wheel__rim { fill: none; stroke: #d4af37; stroke-width: 4; }
 .act-wheel__outer { fill: none; stroke: #c62828; stroke-width: 1.5; stroke-dasharray: 3 4; }
@@ -188,14 +217,20 @@
 
 /* 抽中后的结果卡片: 转盘停住, 等孩子点「确认领取」 */
 .act-result-overlay {
-  position: fixed; inset: 0; background: rgba(58, 48, 38, 0.45);
-  display: flex; align-items: center; justify-content: center; z-index: 60;
+  position: fixed; inset: 0; background: rgba(58, 48, 38, 0.28);
+  display: flex; align-items: flex-end; justify-content: center;
+  padding-bottom: 24px; z-index: 60;
 }
 .act-result {
   background: #fffdf8; border: 2px solid #d4af37; border-radius: 20px;
   padding: 22px 26px; text-align: center; width: min(300px, 82vw);
+  animation: act-pop .32s cubic-bezier(.2, 1.4, .4, 1);
 }
-.act-result__ico { display: block; margin: 0 auto; }
+.act-result__ico { display: block; margin: 0 auto; animation: act-bounce .6s; }
 .act-result__title { margin: 10px 0 4px; font-size: 20px; font-weight: 800; color: #b71c1c; }
 .act-result__label { margin: 0 0 16px; font-size: 15px; color: #4a2f1d; }
 .act-result__btn { background: #1b5e20; color: #fff; border: 0; border-radius: 999px; padding: 11px 28px; font-size: 15px; font-weight: 700; }
+.act-result.is-blank { background: #f4f1ec; border-color: #d8d0c4; }
+.act-result.is-blank .act-result__title { color: #6d6155; }
+@keyframes act-pop { from { transform: scale(.86); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes act-bounce { 0% { transform: scale(.5); } 60% { transform: scale(1.18); } 100% { transform: scale(1); } }
