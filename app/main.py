@@ -21,6 +21,7 @@ from .routers import health as health_router
 from .routers import kid as kid_router
 from .routers import kid_activity as kid_activity_router
 from .routers import kid_game as kid_game_router
+from .routers import kid_sticker as kid_sticker_router
 from .routers import parse as parse_router
 from .routers import projects as projects_router
 from .routers import report as report_router
@@ -88,6 +89,7 @@ def create_app() -> FastAPI:
     app.include_router(kid_router.router)
     app.include_router(kid_game_router.router)
     app.include_router(kid_activity_router.router)
+    app.include_router(kid_sticker_router.router)
     app.include_router(parse_router.router)
     app.include_router(assignments_router.router)
     app.include_router(projects_router.router)

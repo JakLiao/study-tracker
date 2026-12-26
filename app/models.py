@@ -1013,3 +1013,34 @@ class ActivityTestSpinResponse(BaseModel):
     label: str
     gems: int
     probability: int
+
+
+# ====== 孩子端贴纸册 (2026-12-26) ======
+class StickerMonthInfo(BaseModel):
+    year: int
+    month: int
+    gold_dates: list[str] = []
+
+
+class KidStickerSummaryResponse(BaseModel):
+    page_size: int = 10
+    total_full: int = 0
+    awarded_pages: int = 0
+    page_no: int = 1
+    page_progress: int = 0
+    claimable_count: int = 0
+    best_streak: int = 0
+    month: StickerMonthInfo | None = None
+
+
+class StickerClaimed(BaseModel):
+    page_no: int
+    item_key: str
+    item_name: str
+    quantity: int
+    owned: int
+
+
+class StickerClaimResponse(BaseModel):
+    claimed: StickerClaimed | None = None
+    summary: KidStickerSummaryResponse

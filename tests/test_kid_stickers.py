@@ -310,3 +310,66 @@ def test_concurrent_claim_awards_only_once(app_client):
     assert claimed[0]["page_no"] == 1
     assert len(_award_rows()) == 1
     assert _energy_owned() == 1
+
+
+# ====== 3. 路由层 (HTTP / 参数校验 / 真实 today) ======
+
+def test_api_summary_shape_and_month_optional(app_client):
+    r = app_client.get("/api/kid/stickers/summary", params={"year": 2026, "month": 12})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert set(body) == {
+        "page_size", "total_full", "awarded_pages", "page_no",
+        "page_progress", "claimable_count", "best_streak", "month",
+    }
+    assert body["page_size"] == 10
+    assert body["page_no"] == 1
+    assert body["month"] == {"year": 2026, "month": 12, "gold_dates": []}
+
+    r2 = app_client.get("/api/kid/stickers/summary")
+    assert r2.status_code == 200, r2.text
+    assert r2.json()["month"] is None
+
+
+def test_api_summary_rejects_bad_month_and_half_params(app_client):
+    r = app_client.get("/api/kid/stickers/summary", params={"year": 2026, "month": 13})
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4006"
+
+    r2 = app_client.get("/api/kid/stickers/summary", params={"year": 2026})
+    assert r2.status_code == 400
+    assert r2.json()["error"]["code"] == "4006"
+
+    r3 = app_client.get("/api/kid/stickers/summary", params={"month": 12})
+    assert r3.status_code == 400
+    assert r3.json()["error"]["code"] == "4006"
+
+    r4 = app_client.get("/api/kid/stickers/summary", params={"year": 1800, "month": 12})
+    assert r4.status_code == 400
+    assert r4.json()["error"]["code"] == "4006"
+
+
+def test_api_summary_and_claim_use_real_today(app_client):
+    # 路由不注入 today: 用相对真实今天的 10 个完整日, 保证不管哪天跑都成立
+    y = _today() - timedelta(days=1)
+    for i in range(10):
+        _full_day(app_client, y - timedelta(days=i))
+
+    r = app_client.get("/api/kid/stickers/summary", params={"year": y.year, "month": y.month})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["total_full"] == 10
+    assert body["page_progress"] == 10
+    assert body["claimable_count"] == 1
+
+    c = app_client.post("/api/kid/stickers/pages/claim")
+    assert c.status_code == 200, c.text
+    cj = c.json()
+    assert cj["claimed"]["page_no"] == 1
+    assert cj["claimed"]["item_name"] == "能量石"
+    assert cj["summary"]["awarded_pages"] == 1
+    assert cj["summary"]["month"] is None
+
+    c2 = app_client.post("/api/kid/stickers/pages/claim")
+    assert c2.status_code == 200, c2.text
+    assert c2.json()["claimed"] is None
