@@ -73,7 +73,7 @@
 
 /* 单位后缀: <input> 是替换元素, ::after 不生效, 所以包一层 .act-num-cell。 */
 .act-num-cell { position: relative; display: block; }
-.act-num-cell > input {
+.act-form .act-num-cell > input {
   width: 100%; padding-right: 26px;
   text-align: right; font-variant-numeric: tabular-nums;
 }

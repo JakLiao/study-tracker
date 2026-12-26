@@ -1667,6 +1667,9 @@ const jsPath = process.argv[2] || process.argv[1];
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>',
   { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
 const w = dom.window;
+// 注入真实样式表, 让计算样式断言能拦住「通用输入规则覆盖单位后缀 padding-right」这类回归
+w.document.head.insertAdjacentHTML('beforeend',
+  '<style>' + fs.readFileSync('app/static/activity.css', 'utf8') + '</style>');
 w.escapeAttr = (s) => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 w.el = (html) => { const t = w.document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
 w.eval(fs.readFileSync(jsPath, 'utf8')
@@ -1686,6 +1689,7 @@ out.unitCells = [...root.querySelectorAll('.act-num-cell')].map(n => n.dataset.u
 out.headCols = root.querySelectorAll('.act-prizes__head > span').length;
 out.barWidthOk = bar ? bar.style.width : null;
 out.delEnabled = rows().every(r => !r.querySelector('.act-prize-del').disabled);
+out.unitPadRight = w.getComputedStyle(root.querySelector('.act-num-cell > input')).paddingRight;
 
 // 第 3 档概率越界 -> 那一行标红, 合计文案写明第 3 档
 rows()[2].querySelector('.act-prize-prob').value = '120';
@@ -1732,6 +1736,8 @@ console.log(JSON.stringify(out));
     assert out["presetColors"] == ["#c62828", "#1b5e20", "#d4af37",
                                   "#f7f4ea", "#c62828", "#1b5e20"], out
     assert out["unitCells"] == ["颗", "%"], out
+    # 单位后缀要给右侧留出 26px, 不能被通用输入规则的 padding: 8px 10px 盖掉
+    assert out["unitPadRight"] == "26px", out
     assert out["headCols"] == 5, out
     assert out["barWidthOk"] == "100%", out
     assert out["delEnabled"] is True, out
