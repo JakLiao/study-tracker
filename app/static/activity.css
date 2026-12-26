@@ -203,7 +203,9 @@
   display: flex; align-items: center; justify-content: center; z-index: 60;
 }
 .act-wheel-box { position: relative; background: #fffdf8; border-radius: 18px; padding: 20px; }
-.act-overlay__tag { text-align: center; color: #8a6a2f; margin: 0 0 10px; font-size: 13px; }
+.act-wheel-box.act-stage { background: radial-gradient(120% 90% at 50% 0%, #7a1420 0%, #14532d 55%, #0f3d22 100%); }
+.act-overlay__tag { text-align: center; color: #f1e3c8; margin: 0 0 10px; font-size: 13px; }
+.act-result__note { margin: 0 0 14px; font-size: 13px; }
 
 /* 抽中后的结果卡片: 转盘停住, 等孩子点「确认领取」 */
 .act-result-overlay {

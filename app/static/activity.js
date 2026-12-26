@@ -879,11 +879,14 @@ function _bindActivityAdmin(root, initialTarget) {
     try {
       const r = await api('POST', '/kid/activities/admin/test-spin', { prizes });
       toast(`测试结果：${r.label}${r.gems > 0 ? '（不会真的发宝石）' : ''}`);
-      _actPlayDemo(r.index, prizes);
+      // await: 演示浮层是模态的, 期间按钮保持禁用, 关掉卡片才放开 ——
+      // 否则家长连点两下会开出两个浮层。
+      await _actPlayDemo(r.index, prizes);
     } catch (e) {
       toast(e.message);
     } finally {
-      testBtn.disabled = false;
+      // 请求/演示期间家长可能又改了表单 —— 按当前配置决定按钮该不该亮着。
+      testBtn.disabled = !_actIsValid(_actCollectPrizes(form));
     }
   });
 
@@ -995,28 +998,37 @@ function _actPublishToast(aid) {
 }
 
 // 家长端「测试抽奖」的演示转盘: 只转, 不落库。
-// 传的是表单里当前那份奖品 —— 演示的扇区必须跟家长看到的一致,
-// 不然转出来的格子和配置对不上。
-function _actPlayDemo(index, prizes) {
+// 传的是表单里当前那份奖品 —— 演示的扇区必须跟家长看到的一致。
+//
+// 与孩子端用**同一个引擎、同一时长**: 家长预览到的手感才是真的。
+// 停稳后手动关闭 (按钮 / 遮罩 / Esc) —— 旧的 2.2s 自动消失在 3.9s 引擎下
+// 会在转盘还没停时就消失。渲染时 activeIndex 传 -1, 停稳后才加高亮 (不然提前剧透)。
+async function _actPlayDemo(index, prizes) {
   const list = prizes || [];
   const count = list.length;
   if (!count) return;
   const overlay = el(`
     <div class="act-overlay">
-      <div class="act-wheel-box">
+      <div class="act-wheel-box act-stage">
         <p class="act-overlay__tag">测试 · 不会真的发宝石</p>
-        ${_actWheelSvgHtml(list, index)}
+        ${_actFlakesHtml(8)}
+        ${_actWheelSvgHtml(list, -1)}
       </div>
     </div>`);
   document.body.appendChild(overlay);
+  // 演示用独立的一次性角度, 不碰 _actWheelTurns (那是真实转盘的)
+  const to = _actTargetAngle(index, count, 0);
+  await _actRunSpin({ from: 0, to, seg: 360 / count, root: overlay, selector: '.act-wheel' });
   const wheel = overlay.querySelector('.act-wheel');
-  // 演示用的是独立的一次性角度, 不碰 _actWheelTurns (那是真实转盘的)
-  const deg = _actTargetAngle(index, count, 0);
-  requestAnimationFrame(() => {
-    wheel.style.transition = 'transform 1.6s cubic-bezier(0.17, 0.67, 0.12, 1)';
-    wheel.style.transform = `rotate(${deg}deg)`;
-  });
-  setTimeout(() => overlay.remove(), 2200);
+  const hit = wheel ? wheel.querySelectorAll('.act-sector')[index] : null;
+  if (hit) hit.classList.add('is-active');
+  const prize = list[index] || {};
+  if (Number(prize.gems) > 0) {
+    if (hit) hit.classList.add('is-win');
+    _actBurstConfetti(wheel ? wheel.parentElement : null);
+  }
+  await _actShowDemoResult(prize);
+  overlay.remove();
 }
 
 // 转盘 SVG。prizes 每一档画一个扇区, 文案沿半径方向排。
@@ -1217,6 +1229,37 @@ function _actShowResult(prize) {
     const onKey = (ev) => { if (ev.key === 'Escape') close(false); };
     overlay.querySelector('[data-act-result-ok]').addEventListener('click', () => close(true));
     overlay.addEventListener('click', (ev) => { if (ev.target === overlay) close(false); });
+    document.addEventListener('keydown', onKey);
+  });
+}
+
+// 家长端演示的结果卡片。**不复用** _actShowResult —— 后者带「确认领取」语义,
+// 会让家长以为真发了宝石。关闭方式与孩子端一致: 按钮 / 点遮罩 / Esc。
+// 不写 pending、不动余额、不落库。
+function _actShowDemoResult(prize) {
+  const label = String((prize && prize.label) || '');
+  const overlay = el(`
+    <div class="act-result-overlay">
+      <div class="act-result" role="dialog" aria-modal="true" aria-label="测试结果">
+        <h3 class="act-result__title">测试结果</h3>
+        <p class="act-result__label">${escapeAttr(label)}</p>
+        <p class="muted act-result__note">不会真的发宝石</p>
+        <button type="button" class="primary act-result__btn" data-act-demo-ok="1">知道了</button>
+      </div>
+    </div>`);
+  document.body.appendChild(overlay);
+  return new Promise(resolve => {
+    let done = false;
+    const close = () => {
+      if (done) return;
+      done = true;
+      document.removeEventListener('keydown', onKey);
+      overlay.remove();
+      resolve();
+    };
+    const onKey = (ev) => { if (ev.key === 'Escape') close(); };
+    overlay.querySelector('[data-act-demo-ok]').addEventListener('click', close);
+    overlay.addEventListener('click', (ev) => { if (ev.target === overlay) close(); });
     document.addEventListener('keydown', onKey);
   });
 }

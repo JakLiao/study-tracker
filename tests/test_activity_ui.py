@@ -2127,3 +2127,81 @@ console.log(JSON.stringify(out));
     assert out["snowInSvgHtml"] == 0, out
     assert out["flakeHelperCount"] == 8, out
     assert out["flakeAriaHidden"] == "true", out
+
+
+def test_demo_spin_waits_for_manual_close():
+    """家长端测试抽奖: 停稳后必须手动关, 不再 2.2s 自动消失; 不发宝石.
+
+    现在浮层是 setTimeout(overlay.remove, 2200) —— 转盘换成 3.9s 引擎后,
+    2.2s 会在转盘还没停时就消失, 家长根本看不到结果。
+    """
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+w.el = (html) => { const t = w.document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
+const apiCalls = [];
+w.api = async (method, path) => { apiCalls.push(method + ' ' + path); return {}; };
+w.toast = () => {};
+w.eval(fs.readFileSync(jsPath, 'utf8')
+  + '\n;globalThis.__demo = _actPlayDemo;'
+  + '\n;globalThis.__shrinkSpin = () => { ACT_SPIN.accel = 0.01; ACT_SPIN.decel = 0.02;'
+  + ' ACT_SPIN.settle = 0.01; ACT_SPIN.fallbackMs = 100; };');
+w.__shrinkSpin();
+const prizes = [
+  { key: 'p1', label: '10 颗宝石', gems: 10, probability: 50 },
+  { key: 'p2', label: '多谢参与', gems: 0, probability: 50 },
+];
+const out = {};
+(async () => {
+  w.__demo(0, prizes);
+  await new Promise(r => setTimeout(r, 300));   // 等转盘停稳
+  out.overlayAfterSpin = !!w.document.querySelector('.act-overlay');
+  out.cardShown = !!w.document.querySelector('.act-result');
+  out.cardText = (w.document.querySelector('.act-result') || {}).textContent || '';
+  out.hasOkBtn = !!w.document.querySelector('[data-act-demo-ok]');
+  out.activeIdx = (() => {
+    const secs = [...w.document.querySelectorAll('.act-overlay .act-sector')];
+    return secs.findIndex(s => s.classList.contains('is-active'));
+  })();
+  out.confetti = !!w.document.querySelector('.act-overlay .act-confetti');
+  out.flakes = w.document.querySelectorAll('.act-overlay .act-flake').length;
+  // 再等 2.5s —— 旧的自动关闭定时器如果还在, 浮层就没了
+  await new Promise(r => setTimeout(r, 2500));
+  out.stillOpenAfterWait = !!w.document.querySelector('.act-overlay');
+  out.noPending = w.localStorage.getItem('st.act_pending') === null;
+  out.noApiCalls = apiCalls.length === 0;
+  // 手动关
+  w.document.querySelector('[data-act-demo-ok]').click();
+  await new Promise(r => setTimeout(r, 60));
+  out.overlayAfterClose = !!w.document.querySelector('.act-overlay');
+  out.cardAfterClose = !!w.document.querySelector('.act-result');
+  console.log(JSON.stringify(out));
+})();
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out["overlayAfterSpin"] is True, out
+    assert out["cardShown"] is True, out
+    assert "测试结果" in out["cardText"] and "10 颗宝石" in out["cardText"], out
+    assert "不会真的发宝石" in out["cardText"], out
+    assert out["hasOkBtn"] is True, out
+    assert out["activeIdx"] == 0, out
+    assert out["confetti"] is True, out
+    assert out["flakes"] == 8, out
+    assert out["stillOpenAfterWait"] is True, out
+    assert out["noPending"] is True, out
+    assert out["noApiCalls"] is True, out
+    assert out["overlayAfterClose"] is False, out
+    assert out["cardAfterClose"] is False, out
