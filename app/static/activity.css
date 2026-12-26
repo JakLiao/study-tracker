@@ -58,12 +58,49 @@
 
 .act-prizes { border: 1px solid var(--line, #e8dfd0); border-radius: 12px; padding: 10px; }
 .act-prizes__head, .act-prize-row {
-  display: grid; grid-template-columns: 1fr 84px 84px 40px; gap: 8px; align-items: center;
+  display: grid; grid-template-columns: 20px minmax(0, 1fr) 104px 96px 44px;
+  gap: 8px; align-items: center;
 }
-.act-prizes__head { font-size: 12px; color: #8a8078; padding: 0 2px 6px; }
-.act-prize-row { margin-bottom: 6px; }
+.act-prizes__head {
+  font-size: 13px; font-weight: 700; color: #4a4038;
+  background: #f7f1e6; border-radius: 8px; padding: 6px 8px; margin-bottom: 6px;
+}
+.act-prize-row { margin-bottom: 6px; padding: 2px 0; }
+.act-prize-row.is-bad { background: #fdecea; border-radius: 8px; padding: 2px 4px; }
+.act-prize-row.is-bad input { border-color: #c0562f; }
 .act-prize-row input { width: 100%; }
+.act-swatch { display: block; width: 12px; height: 12px; border-radius: 50%; }
+
+/* 单位后缀: <input> 是替换元素, ::after 不生效, 所以包一层 .act-num-cell。 */
+.act-num-cell { position: relative; display: block; }
+.act-num-cell > input {
+  width: 100%; padding-right: 26px;
+  text-align: right; font-variant-numeric: tabular-nums;
+}
+.act-num-cell::after {
+  content: attr(data-unit);
+  position: absolute; right: 9px; top: 50%; transform: translateY(-50%);
+  font-size: 12px; color: #8a8078; pointer-events: none;
+}
+
+.act-prize-del {
+  border: 1px solid var(--line, #e8dfd0); border-radius: 8px;
+  background: #fff; color: #6d6155; font-size: 15px; line-height: 1;
+  padding: 6px 0; cursor: pointer;
+}
+.act-prize-del:hover:not(:disabled) { border-color: #c0562f; color: #c0562f; }
+.act-prize-del:disabled { opacity: 0.4; cursor: not-allowed; }
+
 .act-prizes__foot { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
+.act-prize-sum { display: inline-flex; align-items: center; gap: 8px; }
+.act-prize-bar {
+  display: inline-block; width: 100px; height: 6px; border-radius: 999px;
+  background: #efe7da; overflow: hidden;
+}
+.act-prize-bar > i { display: block; height: 100%; width: 0; }
+.act-prize-bar > i.is-ok { background: #2f7d4f; }
+.act-prize-bar > i.is-short { background: #e8a33d; }
+.act-prize-bar > i.is-over { background: #c0562f; }
 .act-prize-total { font-size: 13px; }
 .act-prize-total.is-ok { color: #2f7d4f; }
 .act-prize-total.is-bad { color: #c0562f; }

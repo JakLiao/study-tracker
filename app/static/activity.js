@@ -106,6 +106,59 @@ function _actIsValid(rows) {
   return _actPrizeTotal(list) === 100;
 }
 
+// 行级校验: 与 _actIsValid 同一套口径, 只把「为什么不行」拆出来。
+// index = -1 表示整表级错误 (档数 / 合计), 其余是该档的下标 (0 起)。
+// 文案里的 N 从 1 开始 —— 与表单里的档位顺序、_actCollectPrizes 生成的 p1/p2 一致。
+function _actPrizeRowErrors(rows) {
+  const list = rows || [];
+  const errors = [];
+  if (list.length < ACT_PRIZE_MIN || list.length > ACT_PRIZE_MAX) {
+    errors.push({
+      index: -1,
+      reason: `奖品要 ${ACT_PRIZE_MIN}~${ACT_PRIZE_MAX} 档，现在 ${list.length} 档`,
+    });
+  }
+  list.forEach((r, i) => {
+    const n = i + 1;
+    const label = String((r && r.label) || '').trim();
+    if (!label) { errors.push({ index: i, reason: `第 ${n} 档还没写名称` }); return; }
+    if (label.length > ACT_LABEL_MAX) {
+      errors.push({ index: i, reason: `第 ${n} 档名称超过 ${ACT_LABEL_MAX} 字` }); return;
+    }
+    const gems = Number(r && r.gems);
+    if (!Number.isInteger(gems) || gems < 0 || gems > ACT_GEMS_MAX) {
+      errors.push({ index: i, reason: `第 ${n} 档宝石数要填 0~${ACT_GEMS_MAX} 的整数` }); return;
+    }
+    const prob = Number(r && r.probability);
+    if (!Number.isInteger(prob) || prob < 0 || prob > ACT_PROB_MAX) {
+      errors.push({ index: i, reason: `第 ${n} 档概率要填 0~${ACT_PROB_MAX} 的整数` }); return;
+    }
+  });
+  if (!errors.length) {
+    const total = _actPrizeTotal(list);
+    if (total !== 100) {
+      const diff = 100 - total;
+      errors.push({
+        index: -1,
+        reason: `概率合计 ${total}%，${diff > 0 ? `还差 ${diff}%` : `超出 ${-diff}%`}`,
+      });
+    }
+  }
+  return errors;
+}
+
+// 按当前 DOM 顺序重写每行色点与序号 —— 增删一档之后颜色必须跟着重排,
+// 不然色点跟转盘上的扇区就对不上了。
+function _actRenumberRows(form) {
+  form.querySelectorAll('[data-prize-row]').forEach((row, i) => {
+    const color = ACT_CHRISTMAS[i % ACT_CHRISTMAS.length];
+    const sw = row.querySelector('.act-swatch');
+    if (sw) { sw.dataset.color = color; sw.style.background = color; }
+    const idx = row.querySelector('.act-prize-idx');
+    if (idx) idx.textContent = String(i);
+  });
+}
+
 // ====== 转盘几何 ======
 
 // 指针固定在正上方 (12 点)。扇区 index 的中心角 mid = (index + 0.5) * seg。
@@ -304,17 +357,27 @@ function _actStatusBadge(state) {
   return `<span class="act-badge is-${escapeAttr(state)}">${escapeAttr(label)}</span>`;
 }
 
+// 奖品行 DOM 契约 (5 列: 色点 / 名称 / 宝石数 / 概率 / 删除)。
+//   - 色点颜色用内联 style + data-color: CSS 只能靠 nth-child 硬编, 档数一变就乱;
+//     data-color 给测试读 (jsdom 会把内联颜色规范化成 rgb(), 读 style 不稳)。
+//   - 单位后缀必须包一层 .act-num-cell: <input> 是替换元素, ::after 在它上面不生效。
 function _actPrizeRowHtml(p, i) {
   const prize = p || { key: '', label: '', gems: 0, probability: 0 };
+  const color = ACT_CHRISTMAS[i % ACT_CHRISTMAS.length];
   return `
     <div class="act-prize-row" data-prize-row>
+      <span class="act-swatch" aria-hidden="true" data-color="${color}" style="background:${color}"></span>
       <input type="text" class="act-prize-label" maxlength="12" placeholder="名称"
              value="${escapeAttr(prize.label || '')}" aria-label="奖品名称" />
-      <input type="number" class="act-prize-gems" min="0" max="999" step="1" placeholder="宝石"
-             value="${Number(prize.gems) || 0}" aria-label="宝石数" />
-      <input type="number" class="act-prize-prob" min="0" max="100" step="1" placeholder="概率%"
-             value="${Number(prize.probability) || 0}" aria-label="概率" />
-      <button type="button" class="ghost act-prize-del" aria-label="删除这一档">删</button>
+      <span class="act-num-cell" data-unit="颗">
+        <input type="number" class="act-prize-gems" min="0" max="999" step="1" placeholder="宝石"
+               value="${Number(prize.gems) || 0}" aria-label="宝石数" />
+      </span>
+      <span class="act-num-cell" data-unit="%">
+        <input type="number" class="act-prize-prob" min="0" max="100" step="1" placeholder="概率%"
+               value="${Number(prize.probability) || 0}" aria-label="概率" />
+      </span>
+      <button type="button" class="act-prize-del" aria-label="删除这一档">×</button>
       <span class="act-prize-idx" hidden>${i}</span>
     </div>`;
 }
@@ -373,12 +436,15 @@ function _actFormHtml(target) {
       </div>
       <div class="act-prizes">
         <div class="act-prizes__head">
-          <span>奖品名称</span><span>宝石数</span><span>概率 %</span><span></span>
+          <span></span><span>奖品名称</span><span>宝石数</span><span>概率 %</span><span></span>
         </div>
         <div class="act-prize-rows">${prizes.map(_actPrizeRowHtml).join('')}</div>
         <div class="act-prizes__foot">
           <button type="button" class="ghost" id="act-add-prize">+ 添加一档</button>
-          <span class="act-prize-total" id="act-prize-total"></span>
+          <span class="act-prize-sum">
+            <span class="act-prize-bar" id="act-prize-bar" aria-hidden="true"><i></i></span>
+            <span class="act-prize-total" id="act-prize-total"></span>
+          </span>
         </div>
       </div>
       <div class="act-actions">
@@ -403,19 +469,41 @@ function _actCollectPrizes(box) {
   return out;
 }
 
-// 统一刷新: 奖品 + 日期 -> 合计文案 / 日期 meta / 按钮可用性。
+// 统一刷新: 奖品(行级) + 日期 -> 行标红 / 合计条 / 日期 meta / 按钮可用性。
 // 保存与发布要求「奖品合法 **且** 日期合法」; 测试抽奖只看奖品 (与现状一致)。
 // 不加标题/次数门禁 —— 预设表单标题为空时保存必须可用 (既有断言), 越界交给服务端拒。
 function _actRefreshForm(form) {
   const prizes = _actCollectPrizes(form);
   const total = _actPrizeTotal(prizes);
   const prizeOk = _actIsValid(prizes);
+  const errors = _actPrizeRowErrors(prizes);
+
+  // 行级标红: 只标该档自己的错; 整表级错 (档数/合计) 不标行。
+  const rows = form.querySelectorAll('[data-prize-row]');
+  const badIdx = new Set(errors.filter(e => e.index >= 0).map(e => e.index));
+  rows.forEach((row, i) => row.classList.toggle('is-bad', badIdx.has(i)));
+
+  // 合计文案: 有错先说错在哪 (家长不用猜), 没错才说合计。
   const tip = form.querySelector('#act-prize-total');
   if (tip) {
-    tip.textContent = `概率合计 ${total}%`;
+    tip.textContent = errors.length ? errors[0].reason : `概率合计 ${total}%`;
     tip.classList.toggle('is-ok', prizeOk);
     tip.classList.toggle('is-bad', !prizeOk);
   }
+
+  // 合计进度条: 长度是形状信号, 颜色是辅助信号, 不只靠颜色。
+  const bar = form.querySelector('#act-prize-bar > i');
+  if (bar) {
+    bar.style.width = `${Math.min(Math.max(total, 0), 100)}%`;
+    bar.className = total === 100 ? 'is-ok' : (total > 100 ? 'is-over' : 'is-short');
+  }
+
+  // 删除键护栏: 服务端要求 2~12 档, 剩 2 档时不能再删。
+  rows.forEach(row => {
+    const del = row.querySelector('.act-prize-del');
+    if (del) del.disabled = rows.length <= ACT_PRIZE_MIN;
+  });
+
   const startEl = form.querySelector('input[name="start_date"]');
   const endEl = form.querySelector('input[name="end_date"]');
   const meta = _actDatesMeta(startEl ? startEl.value : '', endEl ? endEl.value : '');
@@ -570,11 +658,13 @@ function _bindActivityAdmin(root, initialTarget) {
     const del = ev.target.closest('.act-prize-del');
     if (!del) return;
     del.closest('[data-prize-row]').remove();
+    _actRenumberRows(form);
     _actRefreshForm(form);
   });
   box.querySelector('#act-add-prize').addEventListener('click', () => {
     const idx = rowsBox.querySelectorAll('[data-prize-row]').length;
     rowsBox.appendChild(el(_actPrizeRowHtml(null, idx)));
+    _actRenumberRows(form);
     _actRefreshForm(form);
   });
   _actRefreshForm(form);

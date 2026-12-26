@@ -1650,3 +1650,104 @@ console.log(JSON.stringify(out));
     assert out["metaInvertedText"] == "结束日期早于开始日期", out
     assert out["saveDisabledWhenInverted"] is True, out
     assert out["testBtnStillEnabled"] is True, out
+
+
+def test_prize_table_highlights_bad_rows_and_swatches():
+    """奖品表: 色点与转盘同色 / 增删后重排 / 出错行标红并写明第几档 / 删除键护栏.
+
+    色点颜色读 data-color 而不是 style.background —— jsdom 的 cssstyle 会把
+    内联颜色规范化成 rgb(), 读 style 断言不稳。
+    """
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+w.el = (html) => { const t = w.document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
+w.eval(fs.readFileSync(jsPath, 'utf8')
+  + '\n;globalThis.__setActAdmin = (v) => { _actAdmin = v; };');
+const root = w.document.getElementById('root');
+w.__setActAdmin({ items: [] });
+w.renderActivityAdmin(root);
+const out = {};
+const rows = () => [...root.querySelectorAll('[data-prize-row]')];
+const colors = () => rows().map(r => r.querySelector('.act-swatch').dataset.color);
+const fire = (node) => node.dispatchEvent(new w.Event('input', { bubbles: true }));
+const tip = root.querySelector('#act-prize-total');
+const bar = root.querySelector('#act-prize-bar > i');
+
+out.presetColors = colors();
+out.unitCells = [...root.querySelectorAll('.act-num-cell')].map(n => n.dataset.unit).slice(0, 2);
+out.headCols = root.querySelectorAll('.act-prizes__head > span').length;
+out.barWidthOk = bar ? bar.style.width : null;
+out.delEnabled = rows().every(r => !r.querySelector('.act-prize-del').disabled);
+
+// 第 3 档概率越界 -> 那一行标红, 合计文案写明第 3 档
+rows()[2].querySelector('.act-prize-prob').value = '120';
+fire(rows()[2].querySelector('.act-prize-prob'));
+out.badRowIdx = rows().findIndex(r => r.classList.contains('is-bad'));
+out.tipText = tip.textContent;
+out.barOver = bar.className;
+out.saveDisabled = root.querySelector('#act-save').disabled;
+
+// 改回来 -> 恢复
+rows()[2].querySelector('.act-prize-prob').value = '30';
+fire(rows()[2].querySelector('.act-prize-prob'));
+out.badRowAfterFix = rows().findIndex(r => r.classList.contains('is-bad'));
+out.tipAfterFix = tip.textContent;
+out.barOk = bar.className;
+
+// 名称为空 -> 写明第几档
+rows()[0].querySelector('.act-prize-label').value = '';
+fire(rows()[0].querySelector('.act-prize-label'));
+out.tipEmptyLabel = tip.textContent;
+rows()[0].querySelector('.act-prize-label').value = '3 颗宝石';
+fire(rows()[0].querySelector('.act-prize-label'));
+
+// 删掉第 1 档 -> 剩余行色点按新顺序重排
+rows()[0].querySelector('.act-prize-del').click();
+out.colorsAfterDelete = colors();
+out.rowCountAfterDelete = rows().length;
+
+// 删到只剩 2 档 -> 删除键必须全禁用
+while (rows().length > 2) rows()[0].querySelector('.act-prize-del').click();
+out.rowCountMin = rows().length;
+out.delDisabledAtMin = rows().every(r => r.querySelector('.act-prize-del').disabled);
+out.tipAtMin = tip.textContent;
+console.log(JSON.stringify(out));
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    # 预设 6 档: 四色循环
+    assert out["presetColors"] == ["#c62828", "#1b5e20", "#d4af37",
+                                  "#f7f4ea", "#c62828", "#1b5e20"], out
+    assert out["unitCells"] == ["颗", "%"], out
+    assert out["headCols"] == 5, out
+    assert out["barWidthOk"] == "100%", out
+    assert out["delEnabled"] is True, out
+    assert out["badRowIdx"] == 2, out
+    assert out["tipText"] == "第 3 档概率要填 0~100 的整数", out
+    assert out["barOver"] == "is-over", out
+    assert out["saveDisabled"] is True, out
+    assert out["badRowAfterFix"] == -1, out
+    assert out["tipAfterFix"] == "概率合计 100%", out
+    assert out["barOk"] == "is-ok", out
+    assert out["tipEmptyLabel"] == "第 1 档还没写名称", out
+    # 删掉第 1 档后, 剩下的 5 档从四色第 1 色重新循环
+    assert out["colorsAfterDelete"] == ["#c62828", "#1b5e20", "#d4af37",
+                                        "#f7f4ea", "#c62828"], out
+    assert out["rowCountAfterDelete"] == 5, out
+    assert out["rowCountMin"] == 2, out
+    assert out["delDisabledAtMin"] is True, out
+    # 删到只剩最后 2 档 (5 颗宝石 5% + 多谢参与 5%) -> 合计 10%, 整表级错误
+    assert out["tipAtMin"] == "概率合计 10%，还差 90%", out
