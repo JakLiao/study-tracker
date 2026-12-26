@@ -566,10 +566,20 @@ function _actFormHtml(target) {
       </div>
       <p class="act-dates__meta" id="act-dates-meta"></p>
       <div class="act-form__row">
-        <label>每日可抽次数<input name="daily_limit" type="number" min="1" max="100"
-               value="${a ? a.daily_limit : 3}" /></label>
-        <label>活动期总上限<input name="total_limit" type="number" min="1" max="1000"
-               value="${a ? a.total_limit : 10}" /></label>
+        <label>每日可抽次数
+          <span class="act-num-cell" data-unit="次">
+            <input name="daily_limit" type="number" min="1" max="100"
+                   value="${a ? a.daily_limit : 3}" />
+          </span>
+          <small class="muted">孩子每天最多抽几次</small>
+        </label>
+        <label>活动期总上限
+          <span class="act-num-cell" data-unit="次">
+            <input name="total_limit" type="number" min="1" max="1000"
+                   value="${a ? a.total_limit : 10}" />
+          </span>
+          <small class="muted">整个活动期最多抽几次</small>
+        </label>
       </div>
       <div class="act-prizes">
         <div class="act-prizes__head">

@@ -1673,11 +1673,19 @@ const tip = root.querySelector('#act-prize-total');
 const bar = root.querySelector('#act-prize-bar > i');
 
 out.presetColors = colors();
-out.unitCells = [...root.querySelectorAll('.act-num-cell')].map(n => n.dataset.unit).slice(0, 2);
+out.limitUnits = [...root.querySelectorAll('.act-form__row .act-num-cell')].map(n => n.dataset.unit);
+out.prizeUnits = [...root.querySelectorAll('.act-prize-row .act-num-cell')].map(n => n.dataset.unit).slice(0, 2);
+const dailyInput = root.querySelector('input[name="daily_limit"]');
+const totalInput = root.querySelector('input[name="total_limit"]');
+out.dailyWrapped = !!(dailyInput && dailyInput.closest('.act-num-cell'));
+out.totalWrapped = !!(totalInput && totalInput.closest('.act-num-cell'));
+out.dailyHint = (dailyInput.closest('label').querySelector('small') || { textContent: '' }).textContent.trim();
+out.totalHint = (totalInput.closest('label').querySelector('small') || { textContent: '' }).textContent.trim();
 out.headCols = root.querySelectorAll('.act-prizes__head > span').length;
 out.barWidthOk = bar ? bar.style.width : null;
 out.delEnabled = rows().every(r => !r.querySelector('.act-prize-del').disabled);
 out.unitPadRight = w.getComputedStyle(root.querySelector('.act-num-cell > input')).paddingRight;
+out.prizeUnitPadRight = w.getComputedStyle(root.querySelector('.act-prize-row .act-num-cell > input')).paddingRight;
 
 // 第 3 档概率越界 -> 那一行标红, 合计文案写明第 3 档
 rows()[2].querySelector('.act-prize-prob').value = '120';
@@ -1723,9 +1731,17 @@ console.log(JSON.stringify(out));
     # 预设 6 档: 四色循环
     assert out["presetColors"] == ["#c62828", "#1b5e20", "#d4af37",
                                   "#f7f4ea", "#c62828", "#1b5e20"], out
-    assert out["unitCells"] == ["颗", "%"], out
+    # 次数字段: 两个输入各自包 .act-num-cell data-unit="次" 并各有一句说明
+    assert out["limitUnits"] == ["次", "次"], out
+    assert out["dailyWrapped"] is True, out
+    assert out["totalWrapped"] is True, out
+    assert out["dailyHint"] == "孩子每天最多抽几次", out
+    assert out["totalHint"] == "整个活动期最多抽几次", out
+    # 奖品行单位后缀不受影响
+    assert out["prizeUnits"] == ["颗", "%"], out
     # 单位后缀要给右侧留出 26px, 不能被通用输入规则的 padding: 8px 10px 盖掉
     assert out["unitPadRight"] == "26px", out
+    assert out["prizeUnitPadRight"] == "26px", out
     assert out["headCols"] == 5, out
     assert out["barWidthOk"] == "100%", out
     assert out["delEnabled"] is True, out
