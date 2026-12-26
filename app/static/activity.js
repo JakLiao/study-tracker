@@ -208,6 +208,64 @@ function _actShiftDate(iso, days) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+// ====== 日期 (家长端配置) ======
+
+// 中文月日, 给时长回显用。格式不对返回空串。
+function _actCnDate(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+  if (!m) return '';
+  return `${Number(m[2])}月${Number(m[3])}日`;
+}
+
+// 含首尾的天数。end 早于 start 时结果 <= 0 (差一天 = 0); 格式非法返回 null。
+// 调用方一律用 `days < 1` 判倒置, 不要用 `< 0` —— 差一天时结果是 0, 不是负数。
+// 拿本地中午当基准, 免得时区把日子挪一天 (与 _actShiftDate 同一口径)。
+function _actDaysBetween(start, end) {
+  const a = new Date(`${start}T12:00:00`);
+  const b = new Date(`${end}T12:00:00`);
+  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return null;
+  return Math.round((b.getTime() - a.getTime()) / 86400000) + 1;
+}
+
+// 快捷胶囊 -> { start, end }。未知 key 返回 null。
+//   today3 / today7 = 含今天共 N 天; nextweekend = 从明天起第一个周六 ~ 周日。
+// 不做「本周末」: 今天已是周六/周日时会退化成 1 天或 0 天, 口径反而要解释。
+function _actQuickRange(key, today) {
+  const t = String(today || _actToday());
+  if (key === 'today3') return { start: t, end: _actShiftDate(t, 2) };
+  if (key === 'today7') return { start: t, end: _actShiftDate(t, 6) };
+  if (key === 'nextweekend') {
+    let d = 1;
+    while (new Date(`${_actShiftDate(t, d)}T12:00:00`).getDay() !== 6) d += 1;
+    const sat = _actShiftDate(t, d);
+    return { start: sat, end: _actShiftDate(sat, 1) };
+  }
+  return null;
+}
+
+// 开始日期改动后, 结束日期若落到新开始日期之前, 就按「改动前的时长」整体平移。
+// prevStart 必须是**改动前**的开始日期 —— change 事件触发时 input.value 已经是新值,
+// 拿不到旧值就只能从 newStart 和旧 end 反推, 倒置时算出来是负数。
+function _actSyncEndDate(newStart, end, prevStart) {
+  if (!newStart || !end) return end;
+  const span = _actDaysBetween(prevStart || newStart, end);
+  if (span === null || span < 1) return newStart;      // 原数据不可用 -> 兜底成 1 天
+  const after = _actDaysBetween(newStart, end);
+  if (after !== null && after >= 1) return end;        // 没倒置 -> 不动
+  return _actShiftDate(newStart, span - 1);
+}
+
+// 时长回显文案 + 是否可用 (倒置/缺值时 ok=false, 表单据此禁用保存/发布)。
+function _actDatesMeta(start, end) {
+  if (!start) return { ok: false, text: '请选择开始日期' };
+  if (!end) return { ok: false, text: '请选择结束日期' };
+  const days = _actDaysBetween(start, end);
+  if (days === null) return { ok: false, text: '日期格式不对' };
+  if (days < 1) return { ok: false, text: '结束日期早于开始日期' };
+  if (days === 1) return { ok: true, text: `共 1 天 · ${_actCnDate(start)} 当天` };
+  return { ok: true, text: `共 ${days} 天 · ${_actCnDate(start)} ~ ${_actCnDate(end)}` };
+}
+
 // 二次确认。confirmDialog 来自 app.js —— 测试里只加载 activity.js,
 // 没有它, 退回原生 confirm, 别让整条流程崩掉。
 function _actConfirm(opts) {

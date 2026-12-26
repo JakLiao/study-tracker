@@ -1483,3 +1483,71 @@ def test_publish_toast_says_when_it_takes_effect():
     last = out["toasts"][-1]
     assert "已发布" in last, out
     assert "明天开始" in last, out
+
+
+def test_date_helpers_are_pure_and_correct():
+    """日期纯函数: 快捷胶囊 / 天数 / 起止联动 / 时长文案.
+
+    不碰 DOM —— 这些函数在 jsdom 里没有 flatpickr 时也必须能跑。
+    2026-12-26 是周六, 用来把 nextweekend 的推算钉死。
+    """
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.eval(fs.readFileSync(jsPath, 'utf8')
+  + '\n;globalThis.__q = _actQuickRange;'
+  + '\n;globalThis.__d = _actDaysBetween;'
+  + '\n;globalThis.__s = _actSyncEndDate;'
+  + '\n;globalThis.__m = _actDatesMeta;');
+const out = {};
+out.today3 = w.__q('today3', '2026-12-26');
+out.today7 = w.__q('today7', '2026-12-26');
+// 12-26 是周六 -> 明天(周日)起第一个周六是 2027-01-02
+out.weekend = w.__q('nextweekend', '2026-12-26');
+out.unknownKey = w.__q('nope', '2026-12-26');
+out.days7 = w.__d('2026-12-26', '2027-01-01');
+out.days1 = w.__d('2026-12-26', '2026-12-26');
+out.daysNeg = w.__d('2026-12-27', '2026-12-26');
+out.daysBad = w.__d('2026-13-99', '2026-12-26');
+// 联动: 改动前 start=12-20 end=12-26 (7 天), 家长把 start 改到 12-28 -> 倒置 -> end 平移成 01-03
+out.syncMove = w.__s('2026-12-28', '2026-12-26', '2026-12-20');
+// 不倒置 -> 不动
+out.syncKeep = w.__s('2026-12-22', '2026-12-26', '2026-12-20');
+// 原数据本身已倒置 -> 兜底成 1 天
+out.syncFallback = w.__s('2026-12-28', '2026-12-26', '2026-12-30');
+out.metaOk = w.__m('2026-12-26', '2027-01-01');
+out.metaOne = w.__m('2026-12-26', '2026-12-26');
+out.metaBad = w.__m('2026-12-27', '2026-12-26');
+out.metaNoStart = w.__m('', '2026-12-26');
+out.metaNoEnd = w.__m('2026-12-26', '');
+console.log(JSON.stringify(out));
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out["today3"] == {"start": "2026-12-26", "end": "2026-12-28"}, out
+    assert out["today7"] == {"start": "2026-12-26", "end": "2027-01-01"}, out
+    assert out["weekend"] == {"start": "2027-01-02", "end": "2027-01-03"}, out
+    assert out["unknownKey"] is None, out
+    assert out["days7"] == 7, out
+    assert out["days1"] == 1, out
+    assert out["daysNeg"] == 0, out          # -1 + 1 = 0 (差一天, 含首尾口径)
+    assert out["daysBad"] is None, out
+    assert out["syncMove"] == "2027-01-03", out
+    assert out["syncKeep"] == "2026-12-26", out
+    assert out["syncFallback"] == "2026-12-28", out
+    assert out["metaOk"] == {"ok": True, "text": "共 7 天 · 12月26日 ~ 1月1日"}, out
+    assert out["metaOne"] == {"ok": True, "text": "共 1 天 · 12月26日 当天"}, out
+    assert out["metaBad"] == {"ok": False, "text": "结束日期早于开始日期"}, out
+    assert out["metaNoStart"] == {"ok": False, "text": "请选择开始日期"}, out
+    assert out["metaNoEnd"] == {"ok": False, "text": "请选择结束日期"}, out
