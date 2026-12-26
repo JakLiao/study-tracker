@@ -83,8 +83,13 @@ def test_css_old_kid_cell_states_removed_new_states_present():
                 ".kid-cell--future", ".kid-sticker-slot", ".kid-sticker-slot--future",
                 ".kid-rest-dot", ".kid-future-count", ".kid-sticker--gold", ".kid-sticker--pop"):
         assert sel in css, f"缺少样式: {sel}"
+    # 贴纸尺寸 (2026-12-26 加大): 满贴 24px, 半贴 18px 满色, 空位 24px
+    m_full = re.search(r"\.kid-sticker\s*\{([^}]*)\}", css)
+    assert m_full and "24px" in m_full.group(1), "满贴纸需为 24px"
     m = re.search(r"\.kid-sticker--half\s*\{([^}]*)\}", css)
-    assert m and "12px" in m.group(1) and "opacity" not in m.group(1)
+    assert m and "18px" in m.group(1) and "opacity" not in m.group(1)
+    m_slot = re.search(r"\.kid-sticker-slot\s*\{([^}]*)\}", css)
+    assert m_slot and "24px" in m_slot.group(1), "贴纸位空位需与满贴同宽 24px"
 
 
 def test_css_book_rules_and_hidden_guard():

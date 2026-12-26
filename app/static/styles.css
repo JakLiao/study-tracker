@@ -5075,13 +5075,13 @@ footer { padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px))
 /* 贴纸: 满色 (颜色由 JS 的 style.color = 学科色给; 形状决定是哪一款)。 */
 .kid-sticker {
   display: block;
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
   margin: 0 auto;
   color: var(--c-语);
 }
 /* 还差一点: 同一款小号贴纸, 仍是满色 —— 不灰 (2026-12-26 改造)。 */
-.kid-sticker--half { width: 12px; height: 12px; }
+.kid-sticker--half { width: 18px; height: 18px; }
 /* 金边限定: 每页第 10 枚。不动形状与学科色, 只描一圈金 + 轻微呼吸。 */
 .kid-sticker--gold {
   filter: drop-shadow(0 0 1.5px #f2b705) drop-shadow(0 0 1.5px #f2b705);
@@ -5094,11 +5094,11 @@ footer { padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px))
 /* 贴纸位 (wait): 虚线圆角空位, 等着被贴上。 */
 .kid-sticker-slot {
   display: block;
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
   margin: 0 auto;
   border: 1.5px dashed var(--ink-2);
-  border-radius: 6px;
+  border-radius: 8px;
   opacity: .55;
 }
 /* 未来剪影: 更浅。 */
@@ -5106,8 +5106,8 @@ footer { padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px))
 /* 休息日: 不抢眼的浅灰小圆点。 */
 .kid-rest-dot {
   display: block;
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   margin: 6px auto 0;
   border-radius: 50%;
   background: var(--paper-3);
