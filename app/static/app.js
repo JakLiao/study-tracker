@@ -3815,7 +3815,13 @@ async function loadCalendar() {
   try {
     const r = await api('GET', `/assignments/calendar?year=${_calYear}&month=${_calMonth}`);
     _calData = r;
-    title.textContent = `${r.year} 年 ${r.month} 月`;
+    if (isKidRole() && typeof loadKidStickerBook === 'function') {
+      // 孩子端先拿当月摘要 (收集条 / 金边) 再画; 摘要失败不阻塞日历 (loadKidStickerBook 自己吞错)
+      await loadKidStickerBook(r.year, r.month);
+    }
+    title.textContent = isKidRole()
+      ? `${r.year} 年 ${r.month} 月贴纸册`
+      : `${r.year} 年 ${r.month} 月`;
     renderCalendar();
   } catch (e) {
     grid.innerHTML = `<div class="error-banner">日历加载失败: ${e.message}</div>`;
@@ -3909,8 +3915,8 @@ function syncCalendarMode() {
   const hl = document.getElementById('cal-legend-heat');
   if (cl) cl.hidden = _calMode !== 'completion';
   if (hl) hl.hidden = _calMode !== 'heat';
-  const sl = document.getElementById('cal-legend-sticker');
-  if (sl) sl.hidden = _calMode !== 'sticker';
+  const book = document.getElementById('kid-sticker-book');
+  if (book) book.hidden = !(isKidRole() && _calMode === 'sticker');
 }
 
 function setCalendarMode(mode) {
@@ -4018,7 +4024,14 @@ function renderDayDetail(root, d, items) {
 function refreshCalendarDetail() {
   const cal = _calData
     ? api('GET', `/assignments/calendar?year=${_calYear}&month=${_calMonth}`)
-        .then(r => { _calData = r; renderCalendar(); })
+        .then(async r => {
+          _calData = r;
+          if (isKidRole() && typeof loadKidStickerBook === 'function') {
+            // 孩子端: 贴纸与收集条要跟着作业状态一起变 —— 先刷新摘要再画 (失败不影响日历)
+            await loadKidStickerBook(r.year, r.month);
+          }
+          renderCalendar();
+        })
         .catch(() => {})
     : Promise.resolve();
   return Promise.all([cal, loadList(_calSelected)]);

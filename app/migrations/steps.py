@@ -571,6 +571,29 @@ V11_STEPS: tuple[Step, ...] = (
 )
 
 
+# ====== v12: 贴纸册领奖记录 (2026-12-26) ======
+#
+# 贴纸本身不落库: 状态 / 累计 / 页码 / 金边全部从 assignments 实时推导。
+# 这张表只记"哪一页已经拆过礼物" —— 唯一约束兜底幂等, 领奖时同一事务
+# 里给 kid_item_inventory 加 1 颗能量石。
+# reward_item 是物品键 (对齐 shop_service.SHOP_ITEMS), 有意保持开放、
+# 表上不加 CHECK: 合法值由服务层 sticker_service.REWARD_ITEM 单一来源约束。
+V12_STEPS: tuple[Step, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS kid_sticker_awards (
+        id          BIGSERIAL PRIMARY KEY,
+        family_id   BIGINT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+        child_id    BIGINT NOT NULL REFERENCES children(id) ON DELETE CASCADE,
+        page_no     INTEGER NOT NULL CHECK (page_no >= 1),
+        reward_item TEXT NOT NULL DEFAULT 'energy_stone',
+        quantity    INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
+        created_at  TIMESTAMPTZ NOT NULL,
+        UNIQUE (family_id, child_id, page_no)
+    )
+    """,
+)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, name="baseline", steps=V1_STEPS),
     Migration(version=2, name="daily_reflections", steps=V2_STEPS),
@@ -583,4 +606,5 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=9, name="clean_short_timer_minutes", steps=V9_STEPS),
     Migration(version=10, name="gem_activity_lottery", steps=V10_STEPS),
     Migration(version=11, name="activity_theme", steps=V11_STEPS),
+    Migration(version=12, name="kid_sticker_awards", steps=V12_STEPS),
 )
