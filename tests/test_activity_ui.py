@@ -1757,3 +1757,89 @@ console.log(JSON.stringify(out));
     assert out["delDisabledAtMin"] is True, out
     # 删到只剩最后 2 档 (5 颗宝石 5% + 多谢参与 5%) -> 合计 10%, 整表级错误
     assert out["tipAtMin"] == "概率合计 10%，还差 90%", out
+
+
+def test_spin_engine_pure_functions():
+    """引擎三纯函数: 角度曲线 / 跨边界计数 / 速度档位.
+
+    角度曲线的硬约束: 起点 = from, 减速段单调不减, 末端先过冲 overshoot 再回落,
+    总时长之后**严格等于** to (引擎末帧写的就是这个值, 落点测试靠它)。
+    """
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.eval(fs.readFileSync(jsPath, 'utf8')
+  + '\n;globalThis.__cfg = ACT_SPIN;'
+  + '\n;globalThis.__ang = _actSpinAngleAt;'
+  + '\n;globalThis.__tick = _actTickCount;'
+  + '\n;globalThis.__tier = _actSpeedTier;');
+const out = {};
+const cfg = w.__cfg;
+const T1 = cfg.accel, T2 = cfg.decel, S = cfg.settle;
+const from = 100, to = 1000;
+out.cfg = { accel: cfg.accel, decel: cfg.decel, settle: cfg.settle,
+            overshoot: cfg.overshoot, fallbackMs: cfg.fallbackMs };
+out.start = w.__ang(0, from, to);
+out.end = w.__ang(T1 + T2 + S, from, to);
+out.endPlus = w.__ang(T1 + T2 + S + 5, from, to);
+out.atDecelEnd = w.__ang(T1 + T2, from, to);
+// 减速段单调不减
+let mono = true, prev = -Infinity;
+for (let i = 0; i <= 200; i++) {
+  const deg = w.__ang((T1 + T2) * i / 200, from, to);
+  if (deg < prev - 1e-9) mono = false;
+  prev = deg;
+}
+out.monotonic = mono;
+// 回弹幅度: 减速段结束时的最大角度 - to
+let maxDeg = -Infinity;
+for (let i = 0; i <= 100; i++) {
+  const deg = w.__ang(T1 + T2 + S * i / 100, from, to);
+  if (deg > maxDeg) maxDeg = deg;
+}
+out.overshoot = maxDeg - to;
+// 跨边界计数
+out.tick6 = w.__tick(0, 360, 60);
+out.tick1 = w.__tick(59, 60, 60);
+out.tick0 = w.__tick(0, 59, 60);
+out.tickBack = w.__tick(100, 90, 60);
+out.tickBadSeg = w.__tick(0, 360, 0);
+// 速度档位
+out.tierFast = w.__tier(1200);
+out.tierMid = w.__tier(500);
+out.tierSlow = w.__tier(90);
+out.tierIdle = w.__tier(0.5);
+out.tierNaN = w.__tier('abc');
+console.log(JSON.stringify(out));
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out["cfg"] == {"accel": 0.35, "decel": 3.25, "settle": 0.3,
+                          "overshoot": 2.2, "fallbackMs": 700}, out
+    assert out["start"] == 100, out
+    assert out["end"] == 1000, out
+    assert out["endPlus"] == 1000, out
+    assert abs(out["atDecelEnd"] - 1002.2) < 1e-9, out
+    assert out["monotonic"] is True, out
+    assert abs(out["overshoot"] - 2.2) < 1e-9, out
+    assert out["tick6"] == 6, out
+    assert out["tick1"] == 1, out
+    assert out["tick0"] == 0, out
+    assert out["tickBack"] == 0, out
+    assert out["tickBadSeg"] == 0, out
+    assert out["tierFast"] == "fast", out
+    assert out["tierMid"] == "mid", out
+    assert out["tierSlow"] == "slow", out
+    assert out["tierIdle"] == "idle", out
+    assert out["tierNaN"] == "idle", out

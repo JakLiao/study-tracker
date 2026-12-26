@@ -179,6 +179,63 @@ function _actTargetAngle(index, count, current) {
   return deg;
 }
 
+// ====== 转动引擎 (自驱 rAF, 替代 CSS transition) ======
+//
+// 为什么要自己驱动: 指针拨动 / 速度模糊 / 停稳回弹都要求逐帧知道当前角度与角速度,
+// CSS transition 把角度交给浏览器, 中间值拿不到 (getComputedStyle 反推矩阵每帧强制
+// 样式计算, jsdom 也测不到; 单条 cubic-bezier 做不出「先慢起 + 末端过冲」)。
+// 角度是**时间的纯函数**, 所以可测、可兜底、后台标签页 rAF 暂停也不会卡死。
+//
+// 用对象而不是 const 数字: 测试改属性就能把整条动画缩到几十毫秒。
+// fallbackMs 必须参与兜底计算 —— 写死 700 的话, 缩短时长后兜底仍按 4.6s 算, 用例会超时。
+const ACT_SPIN = {
+  accel: 0.35,      // 起步匀加速段 (s)
+  decel: 3.25,      // 减速长尾段 (s)   -> accel + decel = 3.6s
+  settle: 0.30,     // 过冲回弹段 (s)   -> 总时长 3.9s
+  overshoot: 2.2,   // 末端过冲量 (度)
+  fallbackMs: 700,  // 兜底超时余量 (ms) -> 兜底 = 总时长 + 700ms
+};
+
+// t 秒时的角度。三段: 匀加速 -> 长尾减速 -> 过冲回落。
+//   Δ = (to + overshoot) - from,  vMax = Δ / (T1/2 + T2/4)  (由两段位移反解, 保证末速为 0)
+// 过冲安全余量: _actTargetAngle 的 jitter 为 ±0.3·seg, 12 档时 seg=30°、半宽 15°,
+// 最坏距离 9° + 2.2° = 11.2° < 15° —— 仍停在扇区内。调大 overshoot 或 jitter 必须重算。
+function _actSpinAngleAt(t, from, to) {
+  const T1 = ACT_SPIN.accel;
+  const T2 = ACT_SPIN.decel;
+  const S = ACT_SPIN.settle;
+  const spinEnd = T1 + T2;
+  if (!(t > 0)) return from;
+  if (t >= spinEnd + S) return to;
+  const delta = (to + ACT_SPIN.overshoot) - from;
+  const vMax = delta / (T1 / 2 + T2 / 4);
+  if (t <= T1) return from + 0.5 * (vMax / T1) * t * t;
+  if (t <= spinEnd) {
+    const x = (t - T1) / T2;
+    return from + 0.5 * vMax * T1 + (vMax * T2 * (1 - Math.pow(1 - x, 4))) / 4;
+  }
+  const y = Math.min(1, (t - spinEnd) / S);
+  return to + ACT_SPIN.overshoot * Math.pow(1 - y, 3);
+}
+
+// 转盘从 prevDeg 转到 deg, 跨过了几个扇区边界 (指针被拨了几下)。
+// 转盘顺时针转 (deg 只增), 边界依次越过 12 点方向。倒转时返回 0。
+function _actTickCount(prevDeg, deg, seg) {
+  if (!(seg > 0)) return 0;
+  const a = Math.floor(prevDeg / seg);
+  const b = Math.floor(deg / seg);
+  return b > a ? b - a : 0;
+}
+
+// 角速度 (度/秒) -> 速度档位。分档而不是每帧改 style: 只在档位变化时写 DOM。
+function _actSpeedTier(v) {
+  const s = Number(v);
+  if (!Number.isFinite(s) || s <= 1) return 'idle';
+  if (s > 900) return 'fast';
+  if (s > 180) return 'mid';
+  return 'slow';
+}
+
 // SVG 极坐标 -> 平面坐标 (viewBox 0 0 200 200, 圆心 100 100)
 // 0 度指向正上方, 顺时针增长。
 function _actPolar(cx, cy, r, deg) {
