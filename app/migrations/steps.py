@@ -576,6 +576,8 @@ V11_STEPS: tuple[Step, ...] = (
 # 贴纸本身不落库: 状态 / 累计 / 页码 / 金边全部从 assignments 实时推导。
 # 这张表只记"哪一页已经拆过礼物" —— 唯一约束兜底幂等, 领奖时同一事务
 # 里给 kid_item_inventory 加 1 颗能量石。
+# reward_item 是物品键 (对齐 shop_service.SHOP_ITEMS), 有意保持开放、
+# 表上不加 CHECK: 合法值由服务层 sticker_service.REWARD_ITEM 单一来源约束。
 V12_STEPS: tuple[Step, ...] = (
     """
     CREATE TABLE IF NOT EXISTS kid_sticker_awards (

@@ -72,7 +72,6 @@ def test_migration_creates_schema_and_is_idempotent(scratch_db):
     assert first["pending"] == expected
     assert first["applied"] == expected
     assert first["version_after"] == 12
-    assert _table_exists(scratch_db, "kid_sticker_awards")
     assert first["assignments_before"] is None
     assert first["assignments_after"] == 0
     assert _table_exists(scratch_db, "families")
@@ -88,6 +87,7 @@ def test_migration_creates_schema_and_is_idempotent(scratch_db):
     assert _table_exists(scratch_db, "kid_gem_audit")
     assert _table_exists(scratch_db, "gem_activities")
     assert _table_exists(scratch_db, "gem_activity_spins")
+    assert _table_exists(scratch_db, "kid_sticker_awards")
 
     second = migrate(scratch_db)
     assert second["pending"] == []
@@ -120,6 +120,7 @@ def test_dry_run_does_not_create_schema(scratch_db):
     # 回滚后真实库里不应留下任何表
     assert not _table_exists(scratch_db, "families")
     assert not _table_exists(scratch_db, "schema_meta")
+    assert not _table_exists(scratch_db, "kid_sticker_awards")
 
 
 def test_tenant_columns_and_nullable_subject(scratch_db):
