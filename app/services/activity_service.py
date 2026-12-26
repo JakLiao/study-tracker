@@ -33,6 +33,16 @@ DAILY_LIMIT_MAX = 100
 TOTAL_LIMIT_MAX = 1000
 TITLE_MAX = 20
 KEY_MAX = 24
+DEFAULT_THEME = "christmas"
+VALID_THEMES = ("christmas", "newyear")
+
+
+def validate_theme(value: Any) -> str:
+    """校验活动皮肤. 省略/空值按圣诞默认, 未知值拒绝."""
+    theme = str(value or "").strip() or DEFAULT_THEME
+    if theme not in VALID_THEMES:
+        raise ActivityConfigInvalidError("活动皮肤不在可选范围内")
+    return theme
 
 
 def _now() -> datetime:
@@ -122,6 +132,7 @@ def _row_to_info(row: dict[str, Any], *, stats: dict[str, int]) -> dict[str, Any
         "daily_limit": daily_limit,
         "total_limit": total_limit,
         "prizes": row["prizes"] or [],
+        "theme": row.get("theme") or DEFAULT_THEME,
         "days_left": max(0, (end_date - today).days),
         # 还没开始时, days_left 说的是"离结束还有几天", 家长看着别扭。
         # days_to_start 单独给出"离开始还有几天", 界面据此说"明天开始"。
@@ -197,19 +208,26 @@ def save_activity(payload: dict[str, Any]) -> dict[str, Any]:
     total_limit = int(payload.get("total_limit") or 0)
     _validate_limits(daily_limit, total_limit)
     prizes = validate_prizes(payload.get("prizes"))
+    theme_raw = payload.get("theme")
+    if theme_raw is not None:
+        validate_theme(theme_raw)
 
     now = _now()
     with _write_conn(None) as conn:
         activity_id = payload.get("id")
         if activity_id:
             row = conn.execute(
-                "SELECT id, status FROM gem_activities "
+                "SELECT id, status, theme FROM gem_activities "
                 "WHERE id = %s AND family_id = %s AND child_id = %s FOR UPDATE",
                 (activity_id, fam, kid),
             ).fetchone()
             if not row:
                 raise ActivityNotFoundError()
             status = row["status"]
+            theme = (
+                validate_theme(theme_raw) if theme_raw is not None
+                else (row.get("theme") or DEFAULT_THEME)
+            )
             if status == "archived":
                 raise ActivityConfigInvalidError("已结束的活动不能修改, 请新建一个活动")
             if status == "published" and not payload.get("live_edit"):
@@ -218,18 +236,20 @@ def save_activity(payload: dict[str, Any]) -> dict[str, Any]:
                 )
             conn.execute(
                 "UPDATE gem_activities SET title = %s, start_date = %s, end_date = %s, "
-                "daily_limit = %s, total_limit = %s, prizes = %s, updated_at = %s "
+                "daily_limit = %s, total_limit = %s, prizes = %s, theme = %s, updated_at = %s "
                 "WHERE id = %s",
                 (title, start_date, end_date, daily_limit, total_limit,
-                 Jsonb(prizes), now, activity_id),
+                 Jsonb(prizes), theme, now, activity_id),
             )
         else:
+            theme = validate_theme(theme_raw)
             cur = conn.execute(
                 "INSERT INTO gem_activities (family_id, child_id, title, status, "
-                "start_date, end_date, daily_limit, total_limit, prizes, created_at, updated_at) "
-                "VALUES (%s, %s, %s, 'draft', %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                "start_date, end_date, daily_limit, total_limit, prizes, theme, "
+                "created_at, updated_at) "
+                "VALUES (%s, %s, %s, 'draft', %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
                 (fam, kid, title, start_date, end_date, daily_limit, total_limit,
-                 Jsonb(prizes), now, now),
+                 Jsonb(prizes), theme, now, now),
             )
             activity_id = int(cur.fetchone()["id"])
             status = "draft"
@@ -301,6 +321,7 @@ def publish_activity(activity_id: int) -> dict[str, Any]:
                     raise ActivityNotFoundError()
                 # 发布前再校验一次配置 —— 草稿保存后可能被改过
                 validate_prizes(row["prizes"])
+                validate_theme(row.get("theme"))
                 if row["end_date"] < row["start_date"]:
                     raise ActivityConfigInvalidError("结束日期不能早于开始日期")
                 _validate_limits(int(row["daily_limit"]), int(row["total_limit"]))

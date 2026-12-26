@@ -56,6 +56,36 @@
   font-size: 14px; background: #fff;
 }
 
+/* 活动皮肤选择: 每个选项直接展示该皮肤的四色扇区色点。 */
+.act-theme-pick { display: flex; flex-direction: column; gap: 6px; }
+.act-theme-pick__label { font-size: 13px; color: #6d6155; }
+.act-theme-opts { display: flex; gap: 10px; flex-wrap: wrap; }
+.act-form .act-theme-opt {
+  position: relative; flex: 1 1 150px; display: block; cursor: pointer;
+}
+.act-theme-opt input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+.act-theme-opt__body {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  border: 1.5px solid var(--line, #e8dfd0); border-radius: 10px; background: #fff;
+}
+.act-theme-opt input:checked + .act-theme-opt__body {
+  border-color: var(--amber, #e8a33d); background: #fff8ea;
+  box-shadow: 0 0 0 2px rgba(232, 163, 61, .18);
+}
+.act-theme-opt input:focus-visible + .act-theme-opt__body {
+  outline: 2px solid var(--amber, #e8a33d); outline-offset: 2px;
+}
+.act-theme-opt__dots { display: inline-flex; gap: 3px; }
+.act-theme-opt__dots i {
+  display: block; width: 10px; height: 10px; border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, .08);
+}
+.act-theme-opt__name { font-size: 13px; font-weight: 600; color: #4a4038; }
+.act-theme-tag {
+  display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px;
+  background: #f7efdf; color: #7a5a2b; border: 1px solid #ead9b8;
+}
+
 .act-prizes { border: 1px solid var(--line, #e8dfd0); border-radius: 12px; padding: 10px; }
 .act-prizes__head, .act-prize-row {
   display: grid; grid-template-columns: 20px minmax(0, 1fr) 104px 96px 44px;
@@ -124,6 +154,11 @@
 .act-banner__ico { font-size: 24px; }
 .act-banner__text { display: flex; flex-direction: column; flex: 1; }
 .act-banner__count { font-size: 13px; color: #8a6a2f; }
+.act-banner[data-act-theme="newyear"] {
+  border-color: #f0b84b; background: linear-gradient(120deg, #b71c1c, #8e1b1b); color: #fff3d6;
+}
+.act-banner[data-act-theme="newyear"] .muted { color: #ffe0b2; }
+.act-banner[data-act-theme="newyear"] .act-banner__count { color: #ffd166; }
 
 .act-wheel-wrap { position: relative; width: min(360px, 86vw); margin: 0 auto; }
 /* 转动由 activity.js 的 _actRunSpin 逐帧驱动, 不要在这里加 transition —— 两条会打架。 */
@@ -252,11 +287,72 @@
   100% { transform: translate(18px, 420px); opacity: 0; }
 }
 
+/* ====== 元旦新年皮肤: 红金喜庆舞台 + 灯笼 + 金屑 ====== */
+/* 扇区颜色仍由 SVG 内联 fill 给出; 这里只改描边、轮毂、指针、灯圈与舞台。
+   选择器挂在带 data-act-theme 的根上 (孩子端 .act-kid / 测试抽奖 .act-overlay),
+   避免影响圣诞主题与结果卡片。 */
+.act-kid[data-act-theme="newyear"] .act-stage,
+.act-overlay[data-act-theme="newyear"] .act-wheel-box.act-stage {
+  background: radial-gradient(120% 90% at 50% 0%, #d32f2f 0%, #8e1b1b 55%, #420d0d 100%);
+  box-shadow: inset 0 0 0 1px rgba(246, 196, 83, .32);
+}
+.act-kid[data-act-theme="newyear"] .act-stage .act-kid__meta { color: #ffe9b8; }
+.act-kid[data-act-theme="newyear"] .act-stage .act-kid__meta b { color: #ffd166; }
+[data-act-theme="newyear"] .act-overlay__tag { color: #ffe9b8; }
+[data-act-theme="newyear"] .act-wheel__rim { stroke: #f6c453; stroke-width: 5; }
+[data-act-theme="newyear"] .act-wheel__outer {
+  stroke: #f6c453; stroke-width: 1.6; stroke-dasharray: 2 5; stroke-linecap: round;
+}
+[data-act-theme="newyear"] .act-wheel__hub { fill: #7a1010; stroke: #f6c453; }
+[data-act-theme="newyear"] .act-wheel__hub-dot { fill: #fff1cc; }
+[data-act-theme="newyear"] .act-pointer {
+  border-top-color: #f6c453;
+  filter: drop-shadow(0 1px 3px rgba(246, 196, 83, .55));
+}
+[data-act-theme="newyear"] .act-bulb { fill: #ffd166; }
+[data-act-theme="newyear"] .act-bulb:nth-child(even) { fill: #ff8a65; }
+[data-act-theme="newyear"] .act-sector { stroke: #fff1cc; }
+[data-act-theme="newyear"] .act-sector.is-active { stroke: #fff1cc; stroke-width: 3; }
+[data-act-theme="newyear"] .act-sector.is-active.is-win {
+  filter: drop-shadow(0 0 7px #ffe08a) brightness(1.08);
+}
+
+/* 灯笼: 挂在舞台左右上角, 轻微摆动; 金屑: 8 片菱形自顶向下落。 */
+.act-lantern {
+  position: absolute; top: 4px; left: var(--x);
+  width: 30px; height: 48px; margin-left: -15px;
+  pointer-events: none; z-index: 1;
+  transform-origin: 50% 0;
+  animation: act-lantern-sway 3.6s ease-in-out var(--delay) infinite alternate;
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, .35));
+}
+.act-lantern svg { display: block; width: 100%; height: 100%; overflow: visible; }
+@keyframes act-lantern-sway {
+  from { transform: rotate(-3deg); }
+  to { transform: rotate(3deg); }
+}
+.act-spark {
+  position: absolute; top: -14px; left: var(--x);
+  width: var(--size); height: var(--size);
+  background: #ffd166; border-radius: 2px;
+  box-shadow: 0 0 7px rgba(255, 209, 102, .85);
+  pointer-events: none; opacity: 0;
+  animation: act-spark-fall var(--dur) linear var(--delay) infinite;
+}
+@keyframes act-spark-fall {
+  0% { transform: translate(0, 0) rotate(45deg); opacity: 0; }
+  12% { opacity: 1; }
+  88% { opacity: .95; }
+  100% { transform: translate(var(--drift, 16px), 420px) rotate(225deg); opacity: 0; }
+}
+
 /* 降级: 装饰动效全关, 转盘照转 (结果信息必需)。 */
 @media (prefers-reduced-motion: reduce) {
   .act-bulb { animation: none; }
   /* 只停动画会让 8 片飘雪变成一排停在舞台顶边的白点 —— 降级时整片隐藏。 */
   .act-flake { display: none; }
+  .act-lantern { animation: none; }
+  .act-spark { display: none; }
   .act-confetti { display: none; }
   .act-wheel.is-fast, .act-wheel.is-mid { filter: none; }
   .act-pointer.is-tick-a, .act-pointer.is-tick-b { animation: none; }

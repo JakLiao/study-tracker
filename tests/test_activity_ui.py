@@ -2405,3 +2405,206 @@ def test_reduced_motion_hides_flakes_instead_of_freezing_them():
     # 灯泡只是停闪, 不能跟着一起消失
     bulb_rules = re.findall(r"([^{}]*\.act-bulb[^{}]*)\{([^{}]*)\}", block)
     assert bulb_rules and re.search(r"animation\s*:\s*none", ";".join(d for _, d in bulb_rules)), block
+
+
+def test_theme_picker_switches_prize_swatches_and_persists_theme():
+    """家长端可选皮肤: 默认圣诞, 选元旦新年后奖品色点跟着换, 保存请求带 theme."""
+    out = _run_admin_harness(r"""
+(async () => {
+  const out = {};
+  w.__setActAdmin({ items: [] });
+  w.renderActivityAdmin(root);
+  const form = root.querySelector('#act-form');
+  out.radios = [...form.querySelectorAll('input[name="theme"]')].map(r => ({
+    value: r.value, checked: r.checked,
+  }));
+  out.optionNames = [...form.querySelectorAll('.act-theme-opt__name')]
+    .map(n => n.textContent.trim());
+  out.optionDots = [...form.querySelectorAll('.act-theme-opt')].map(o => o.querySelectorAll('.act-theme-opt__dots i').length);
+  out.swatchesDefault = [...form.querySelectorAll('.act-swatch')].map(s => s.dataset.color);
+
+  const ny = form.querySelector('input[name="theme"][value="newyear"]');
+  ny.checked = true;
+  ny.dispatchEvent(new w.Event('change', { bubbles: true }));
+  out.swatchesNewyear = [...form.querySelectorAll('.act-swatch')].map(s => s.dataset.color);
+
+  form.querySelector('input[name="title"]').value = '元旦转盘';
+  form.querySelector('#act-save').click();
+  await wait(50);
+  const saves = calls.filter(c => c.method === 'POST' && c.path === '/kid/activities/admin');
+  out.savedBody = saves.length ? saves[0].body : null;
+
+  // 编辑一条元旦活动时, 皮肤选择器必须回显 newyear, 奖品色点也是元旦配色
+  const NY_LIVE = Object.assign({}, LIVE, { id: 8, title: '元旦活动', theme: 'newyear' });
+  w.__resetTarget();
+  w.__setActAdmin({ items: [NY_LIVE] });
+  w.renderActivityAdmin(root);
+  out.liveTag = root.querySelector('.act-current .act-theme-tag').textContent.trim();
+  root.querySelector('#act-edit-live').click();
+  const form2 = root.querySelector('#act-form');
+  out.editingChecked = (form2.querySelector('input[name="theme"]:checked') || {}).value;
+  out.editingSwatches = [...form2.querySelectorAll('.act-swatch')].map(s => s.dataset.color);
+  console.log(JSON.stringify(out));
+})();
+""")
+    assert [r["value"] for r in out["radios"]] == ["christmas", "newyear"], out
+    assert [r["checked"] for r in out["radios"]] == [True, False], out
+    assert out["optionNames"] == ["圣诞主题", "元旦新年"], out
+    assert out["optionDots"] == [4, 4], out
+    assert out["swatchesDefault"][:4] == ["#c62828", "#1b5e20", "#d4af37", "#f7f4ea"], out
+    assert out["swatchesNewyear"][:4] == ["#d32f2f", "#f6c453", "#8e1b1b", "#fff1cc"], out
+    assert out["savedBody"]["theme"] == "newyear", out
+    assert out["liveTag"] == "元旦新年", out
+    assert out["editingChecked"] == "newyear", out
+    assert out["editingSwatches"] == ["#d32f2f", "#f6c453"], out
+
+
+def test_demo_spin_previews_selected_newyear_theme():
+    """测试抽奖按当前所选皮肤预览: 红金扇区 + 2 灯笼 + 8 金屑, 无圣诞飘雪."""
+    out = _run_admin_harness(r"""
+(async () => {
+  const out = {};
+  w.__shrinkSpin();
+  w.__setActAdmin({ items: [] });
+  w.renderActivityAdmin(root);
+  const form = root.querySelector('#act-form');
+  const ny = form.querySelector('input[name="theme"][value="newyear"]');
+  ny.checked = true;
+  ny.dispatchEvent(new w.Event('change', { bubbles: true }));
+  let spinReq = 0;
+  w.api = async (method, path) => {
+    if (method === 'POST' && path === '/kid/activities/admin/test-spin') {
+      spinReq++;
+      return { index: 0, label: '5 颗宝石', gems: 5 };
+    }
+    return {};
+  };
+  form.querySelector('#act-test-spin').click();
+  await wait(300);
+  const overlay = w.document.querySelector('.act-overlay');
+  out.spinReq = spinReq;
+  out.theme = overlay ? overlay.dataset.actTheme : null;
+  out.lanterns = overlay ? overlay.querySelectorAll('.act-lantern').length : -1;
+  out.sparks = overlay ? overlay.querySelectorAll('.act-spark').length : -1;
+  out.flakes = overlay ? overlay.querySelectorAll('.act-flake').length : -1;
+  out.sectors = overlay
+    ? [...overlay.querySelectorAll('.act-sector')].map(s => s.getAttribute('fill')) : [];
+  out.confetti = overlay ? overlay.querySelectorAll('.act-confetti i').length : 0;
+  out.hues = overlay
+    ? [...overlay.querySelectorAll('.act-confetti i')]
+        .map(i => Number(i.style.getPropertyValue('--hue'))) : [];
+  w.document.querySelector('[data-act-demo-ok]').click();
+  await wait(60);
+  out.closed = !w.document.querySelector('.act-overlay');
+  console.log(JSON.stringify(out));
+})();
+""")
+    assert out["spinReq"] == 1, out
+    assert out["theme"] == "newyear", out
+    assert out["lanterns"] == 2, out
+    assert out["sparks"] == 8, out
+    assert out["flakes"] == 0, out
+    assert out["sectors"][:4] == ["#d32f2f", "#f6c453", "#8e1b1b", "#fff1cc"], out
+    assert out["confetti"] == 24, out
+    assert set(out["hues"]) <= {0, 8, 42, 48}, out
+    assert out["closed"] is True, out
+
+
+def test_kid_newyear_theme_renders_red_gold_stage_lanterns_and_sparks():
+    """孩子端按活动 theme 渲染: 元旦新年 = 红金舞台 + 2 灯笼 + 8 金屑 + 无飘雪."""
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body><div id="box"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+w.el = (html) => { const t = w.document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
+w.eval(fs.readFileSync(jsPath, 'utf8')
+  + '\n;globalThis.__setActKid = (v) => { _actKid = v; };'
+  + '\n;globalThis.__banner = _actBannerHtml;');
+const box = w.document.getElementById('box');
+const prizes = [
+  { key: 'p1', label: '20 颗宝石', gems: 20 },
+  { key: 'p2', label: '10 颗宝石', gems: 10 },
+  { key: 'p3', label: '5 颗宝石', gems: 5 },
+  { key: 'p4', label: '多谢参与', gems: 0 },
+];
+w.__setActKid({ activity: { id: 3, title: '元旦奇遇转盘', theme: 'newyear', state: 'running',
+  prizes, remaining_today: 2, remaining_total: 5 } });
+w.renderActivityKid(box);
+const out = {};
+out.kidTheme = box.querySelector('.act-kid').dataset.actTheme;
+out.lanterns = box.querySelectorAll('.act-stage > .act-lantern').length;
+out.lanternSvgs = box.querySelectorAll('.act-lantern svg ellipse').length;
+out.sparks = box.querySelectorAll('.act-stage > .act-spark').length;
+out.flakes = box.querySelectorAll('.act-stage > .act-flake').length;
+out.sectors = [...box.querySelectorAll('.act-sector')].map(s => s.getAttribute('fill'));
+out.texts = [...box.querySelectorAll('.act-sector-text')].map(t => t.getAttribute('fill'));
+out.bannerTheme = w.__banner().includes('data-act-theme="newyear"');
+out.sparkAria = (box.querySelector('.act-spark') || {}).getAttribute
+  ? box.querySelector('.act-spark').getAttribute('aria-hidden') : null;
+
+// 没有 theme 的老活动仍按圣诞渲染: 飘雪回来, 灯笼/金屑不出现
+w.__setActKid({ activity: { id: 4, title: '圣诞奇遇转盘', state: 'running',
+  prizes, remaining_today: 2, remaining_total: 5 } });
+w.renderActivityKid(box);
+out.legacyTheme = box.querySelector('.act-kid').dataset.actTheme;
+out.legacyFlakes = box.querySelectorAll('.act-stage > .act-flake').length;
+out.legacyLanterns = box.querySelectorAll('.act-stage > .act-lantern').length;
+out.legacySectors = [...box.querySelectorAll('.act-sector')].map(s => s.getAttribute('fill'));
+console.log(JSON.stringify(out));
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out["kidTheme"] == "newyear", out
+    assert out["lanterns"] == 2 and out["lanternSvgs"] == 2, out
+    assert out["sparks"] == 8, out
+    assert out["flakes"] == 0, out
+    assert out["sectors"] == ["#d32f2f", "#f6c453", "#8e1b1b", "#fff1cc"], out
+    assert out["texts"] == ["#fffdf8", "#4a2f1d", "#fffdf8", "#4a2f1d"], out
+    assert out["bannerTheme"] is True, out
+    assert out["sparkAria"] == "true", out
+    assert out["legacyTheme"] == "christmas", out
+    assert out["legacyFlakes"] == 8, out
+    assert out["legacyLanterns"] == 0, out
+    assert out["legacySectors"] == ["#c62828", "#1b5e20", "#d4af37", "#f7f4ea"], out
+
+
+def test_newyear_theme_css_and_reduced_motion_cleanup():
+    """元旦皮肤有红金舞台/灯笼/金屑样式; 降级时金屑隐藏、灯笼停摆."""
+    css = (ROOT / "app/static/activity.css").read_text(encoding="utf-8")
+    body = re.sub(r"/\*[\s\S]*?\*/", "", css)
+    assert '.act-kid[data-act-theme="newyear"] .act-stage' in body
+    assert '.act-overlay[data-act-theme="newyear"] .act-wheel-box.act-stage' in body
+    assert ".act-lantern" in body and "@keyframes act-lantern-sway" in body
+    assert ".act-spark" in body and "@keyframes act-spark-fall" in body
+    assert '.act-banner[data-act-theme="newyear"]' in body
+    assert ".act-theme-opt input:checked + .act-theme-opt__body" in body
+
+    m = re.search(r"@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{", body)
+    assert m, "缺少 prefers-reduced-motion 降级块"
+    depth = 1
+    i = m.end()
+    while i < len(body) and depth:
+        if body[i] == "{":
+            depth += 1
+        elif body[i] == "}":
+            depth -= 1
+        i += 1
+    block = body[m.end():i - 1]
+    spark_rules = re.findall(r"([^{}]*\.act-spark[^{}]*)\{([^{}]*)\}", block)
+    assert spark_rules, block
+    assert re.search(r"display\s*:\s*none", ";".join(d for _, d in spark_rules)), block
+    lantern_rules = re.findall(r"([^{}]*\.act-lantern[^{}]*)\{([^{}]*)\}", block)
+    assert lantern_rules and re.search(
+        r"animation\s*:\s*none", ";".join(d for _, d in lantern_rules)
+    ), block

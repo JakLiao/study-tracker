@@ -559,6 +559,18 @@ V10_STEPS: tuple[Step, ...] = (
 )
 
 
+# ====== v11: 活动皮肤 (2026-12-26) ======
+#
+# 家长做活动时可以选皮肤: 圣诞 (历史默认) / 元旦新年。已有活动一律按
+# 默认值 'christmas' 回填, 老数据行为不变。
+V11_STEPS: tuple[Step, ...] = (
+    """
+    ALTER TABLE gem_activities
+        ADD COLUMN IF NOT EXISTS theme TEXT NOT NULL DEFAULT 'christmas'
+    """,
+)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=1, name="baseline", steps=V1_STEPS),
     Migration(version=2, name="daily_reflections", steps=V2_STEPS),
@@ -570,4 +582,5 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=8, name="gem_audit", steps=V8_STEPS),
     Migration(version=9, name="clean_short_timer_minutes", steps=V9_STEPS),
     Migration(version=10, name="gem_activity_lottery", steps=V10_STEPS),
+    Migration(version=11, name="activity_theme", steps=V11_STEPS),
 )

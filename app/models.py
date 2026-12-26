@@ -930,6 +930,7 @@ class ActivityInfo(BaseModel):
     daily_limit: int
     total_limit: int
     prizes: list[ActivityPrize] = []
+    theme: str = "christmas"
     days_left: int = 0
     days_to_start: int = 0
     used_today: int = 0
@@ -956,6 +957,8 @@ class ActivitySaveRequest(BaseModel):
     daily_limit: int = 0
     total_limit: int = 0
     prizes: list[ActivityPrize] = []
+    # 不传 (None) 时: 新建按 christmas, 就地修改保留原皮肤。
+    theme: str | None = None
 
 
 class ActivitySaveResponse(BaseModel):

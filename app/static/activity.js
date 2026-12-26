@@ -6,12 +6,31 @@
 // 2. **转盘角度只增不减.** 每次都比上次多转至少一整圈, 避免倒转。
 const ACT_ASSET = '/static/assets';
 
-// ====== 圣诞主题 ======
+// ====== 活动皮肤 ======
 //
-// 扇区按奖品下标循环取四色: 圣红 / 圣绿 / 鎏金 / 雪白。
-// 配色写在这里而不是 CSS —— 扇区是 SVG path, 每档颜色不同,
-// CSS 只能靠 nth-child 硬编, 换个奖品数量就全乱。
-const ACT_CHRISTMAS = ['#c62828', '#1b5e20', '#d4af37', '#f7f4ea'];
+// 扇区按奖品下标循环取四色。配色写在这里而不是 CSS —— 扇区是 SVG path,
+// 每档颜色不同, CSS 只能靠 nth-child 硬编, 换个奖品数量就全乱。
+//
+// christmas = 圣诞 (历史默认): 圣红 / 圣绿 / 鎏金 / 雪白。
+// newyear   = 元旦新年: 喜庆红 / 鎏金 / 深红 / 米金, 配红金舞台与灯笼金屑。
+const ACT_THEMES = {
+  christmas: {
+    key: 'christmas',
+    label: '圣诞主题',
+    palette: ['#c62828', '#1b5e20', '#d4af37', '#f7f4ea'],
+  },
+  newyear: {
+    key: 'newyear',
+    label: '元旦新年',
+    palette: ['#d32f2f', '#f6c453', '#8e1b1b', '#fff1cc'],
+  },
+};
+const ACT_THEME_KEYS = Object.keys(ACT_THEMES);
+const ACT_THEME_DEFAULT = 'christmas';
+
+function _actTheme(key) {
+  return ACT_THEMES[key] || ACT_THEMES[ACT_THEME_DEFAULT];
+}
 
 // 待领取奖励的存储 key。
 //
@@ -153,13 +172,20 @@ function _actPrizeRowErrors(rows) {
 // 按当前 DOM 顺序重写每行色点与序号 —— 增删一档之后颜色必须跟着重排,
 // 不然色点跟转盘上的扇区就对不上了。
 function _actRenumberRows(form) {
+  const palette = _actTheme(_actFormTheme(form)).palette;
   form.querySelectorAll('[data-prize-row]').forEach((row, i) => {
-    const color = ACT_CHRISTMAS[i % ACT_CHRISTMAS.length];
+    const color = palette[i % palette.length];
     const sw = row.querySelector('.act-swatch');
     if (sw) { sw.dataset.color = color; sw.style.background = color; }
     const idx = row.querySelector('.act-prize-idx');
     if (idx) idx.textContent = String(i);
   });
+}
+
+// 表单当前选中的皮肤 key. 没选/不认识的 key 一律回落到圣诞默认。
+function _actFormTheme(form) {
+  const checked = form ? form.querySelector('input[name="theme"]:checked') : null;
+  return _actTheme(checked ? checked.value : ACT_THEME_DEFAULT).key;
 }
 
 // ====== 转盘几何 ======
@@ -499,9 +525,10 @@ function _actStatusBadge(state) {
 //   - 色点颜色用内联 style + data-color: CSS 只能靠 nth-child 硬编, 档数一变就乱;
 //     data-color 给测试读 (jsdom 会把内联颜色规范化成 rgb(), 读 style 不稳)。
 //   - 单位后缀必须包一层 .act-num-cell: <input> 是替换元素, ::after 在它上面不生效。
-function _actPrizeRowHtml(p, i) {
+function _actPrizeRowHtml(p, i, themeKey) {
   const prize = p || { key: '', label: '', gems: 0, probability: 0 };
-  const color = ACT_CHRISTMAS[i % ACT_CHRISTMAS.length];
+  const palette = _actTheme(themeKey).palette;
+  const color = palette[i % palette.length];
   return `
     <div class="act-prize-row" data-prize-row>
       <span class="act-swatch" aria-hidden="true" data-color="${color}" style="background:${color}"></span>
@@ -540,6 +567,28 @@ function _actFormHeadHtml(target) {
     <p class="muted act-form__hint">${escapeAttr(hint)}</p>`;
 }
 
+// 家长端皮肤选择器: 每套皮肤直接展示自己的四色扇区色点, 选之前就能看出区别。
+function _actThemePickerHtml(current) {
+  const cur = _actTheme(current).key;
+  const opts = ACT_THEME_KEYS.map(key => {
+    const t = ACT_THEMES[key];
+    const dots = t.palette.map(c => `<i style="background:${c}"></i>`).join('');
+    return `
+      <label class="act-theme-opt">
+        <input type="radio" name="theme" value="${key}"${key === cur ? ' checked' : ''} />
+        <span class="act-theme-opt__body">
+          <span class="act-theme-opt__dots" aria-hidden="true">${dots}</span>
+          <span class="act-theme-opt__name">${escapeAttr(t.label)}</span>
+        </span>
+      </label>`;
+  }).join('');
+  return `
+    <div class="act-theme-pick">
+      <span class="act-theme-pick__label" id="act-theme-label">活动皮肤</span>
+      <div class="act-theme-opts" role="radiogroup" aria-labelledby="act-theme-label">${opts}</div>
+    </div>`;
+}
+
 function _actFormHtml(target) {
   const a = target.item;
   const prizes = a && a.prizes && a.prizes.length
@@ -549,6 +598,7 @@ function _actFormHtml(target) {
   const startDate = a ? String(a.start_date).slice(0, 10) : today;
   const endDate = a ? String(a.end_date).slice(0, 10) : _actShiftDate(today, 6);
   const saveText = target.mode === 'live' ? '保存修改' : '保存草稿';
+  const theme = _actTheme(a && a.theme).key;
   return `
     <div class="act-form" id="act-form">
       ${_actFormHeadHtml(target)}
@@ -556,6 +606,7 @@ function _actFormHtml(target) {
         <input name="title" maxlength="20" placeholder="例如：幸运转盘"
                value="${escapeAttr(a ? a.title : '')}" />
       </label>
+      ${_actThemePickerHtml(theme)}
       <div class="act-form__dates">
         <label>开始日期<input name="start_date" type="date" class="js-datepicker" value="${escapeAttr(startDate)}" /></label>
         <label>结束日期<input name="end_date" type="date" class="js-datepicker" value="${escapeAttr(endDate)}" /></label>
@@ -586,7 +637,7 @@ function _actFormHtml(target) {
         <div class="act-prizes__head">
           <span></span><span>奖品名称</span><span>宝石数</span><span>概率 %</span><span></span>
         </div>
-        <div class="act-prize-rows">${prizes.map(_actPrizeRowHtml).join('')}</div>
+        <div class="act-prize-rows">${prizes.map((p, i) => _actPrizeRowHtml(p, i, theme)).join('')}</div>
         <div class="act-prizes__foot">
           <button type="button" class="ghost" id="act-add-prize">+ 添加一档</button>
           <span class="act-prize-sum">
@@ -679,6 +730,7 @@ function _actLiveCardHtml(a) {
       <div class="act-current__head">
         <strong>${escapeAttr(a.title)}</strong>
         ${_actStatusBadge(a.state)}
+        <span class="act-theme-tag">${escapeAttr(_actTheme(a.theme).label)}</span>
       </div>
       <p class="muted">
         ${escapeAttr(String(a.start_date).slice(0, 10))} ~ ${escapeAttr(String(a.end_date).slice(0, 10))}
@@ -703,6 +755,7 @@ function _actDraftsHtml(drafts) {
           <div class="act-current__head">
             <strong>${escapeAttr(a.title)}</strong>
             ${_actStatusBadge(a.state)}
+            <span class="act-theme-tag">${escapeAttr(_actTheme(a.theme).label)}</span>
           </div>
           <p class="muted">
             ${escapeAttr(String(a.start_date).slice(0, 10))} ~ ${escapeAttr(String(a.end_date).slice(0, 10))}
@@ -739,6 +792,7 @@ function renderActivityAdmin(root) {
           <div class="act-history-row">
             <span>${escapeAttr(i.title)}</span>
             ${_actStatusBadge(i.state)}
+            <span class="act-theme-tag">${escapeAttr(_actTheme(i.theme).label)}</span>
             <span class="muted">${escapeAttr(String(i.start_date).slice(0, 10))} ~ ${escapeAttr(String(i.end_date).slice(0, 10))}</span>
             <span class="muted">已抽 ${i.spin_count} 次 · 中奖 ${i.won_gems} 宝石</span>
           </div>`).join('') : '<p class="muted">还没有历史活动。</p>'}
@@ -773,7 +827,12 @@ function _bindActivityAdmin(root, initialTarget) {
   };
 
   const onDateChange = () => {
-    if (!startInput || !endInput) return;
+    // 切换皮肤时奖品色点要跟着换 (日期变更也走到这里, 重写色点无副作用)
+    _actRenumberRows(form);
+    if (!startInput || !endInput) {
+      _actRefreshForm(form);
+      return;
+    }
     if (startInput.value !== prevStart) {
       const synced = _actSyncEndDate(startInput.value, endInput.value, prevStart);
       if (synced !== endInput.value) setDateValue(endInput, synced);
@@ -813,7 +872,7 @@ function _bindActivityAdmin(root, initialTarget) {
   });
   box.querySelector('#act-add-prize').addEventListener('click', () => {
     const idx = rowsBox.querySelectorAll('[data-prize-row]').length;
-    rowsBox.appendChild(el(_actPrizeRowHtml(null, idx)));
+    rowsBox.appendChild(el(_actPrizeRowHtml(null, idx, _actFormTheme(form))));
     _actRenumberRows(form);
     _actRefreshForm(form);
   });
@@ -825,6 +884,7 @@ function _bindActivityAdmin(root, initialTarget) {
     const prizes = _actCollectPrizes(form);
     const body = {
       title: form.querySelector('input[name="title"]').value.trim(),
+      theme: _actFormTheme(form),
       start_date: form.querySelector('input[name="start_date"]').value,
       end_date: form.querySelector('input[name="end_date"]').value,
       daily_limit: Number(form.querySelector('input[name="daily_limit"]').value),
@@ -897,7 +957,7 @@ function _bindActivityAdmin(root, initialTarget) {
       toast(`测试结果：${r.label}${r.gems > 0 ? '（不会真的发宝石）' : ''}`);
       // await: 演示浮层是模态的, 期间按钮保持禁用, 关掉卡片才放开 ——
       // 否则家长连点两下会开出两个浮层。
-      await _actPlayDemo(r.index, prizes);
+      await _actPlayDemo(r.index, prizes, _actFormTheme(form));
     } catch (e) {
       toast(e.message);
     } finally {
@@ -1020,16 +1080,17 @@ function _actPublishToast(aid) {
 // 与孩子端用**同一个引擎、同一时长**: 家长预览到的手感才是真的。
 // 停稳后手动关闭 (按钮 / 遮罩 / Esc) —— 旧的 2.2s 自动消失在 3.9s 引擎下
 // 会在转盘还没停时就消失。渲染时 activeIndex 传 -1, 停稳后才加高亮 (不然提前剧透)。
-async function _actPlayDemo(index, prizes) {
+async function _actPlayDemo(index, prizes, themeKey) {
   const list = prizes || [];
   const count = list.length;
   if (!count) return;
+  const theme = _actTheme(themeKey).key;
   const overlay = el(`
-    <div class="act-overlay">
+    <div class="act-overlay" data-act-theme="${theme}">
       <div class="act-wheel-box act-stage">
         <p class="act-overlay__tag">测试 · 不会真的发宝石</p>
-        ${_actFlakesHtml(8)}
-        ${_actWheelSvgHtml(list, -1)}
+        ${_actStageDecorHtml(theme, 8)}
+        ${_actWheelSvgHtml(list, -1, theme)}
       </div>
     </div>`);
   document.body.appendChild(overlay);
@@ -1042,7 +1103,7 @@ async function _actPlayDemo(index, prizes) {
   const prize = list[index] || {};
   if (Number(prize.gems) > 0) {
     if (hit) hit.classList.add('is-win');
-    _actBurstConfetti(wheel ? wheel.parentElement : null);
+    _actBurstConfetti(wheel ? wheel.parentElement : null, theme);
   }
   await _actShowDemoResult(prize);
   overlay.remove();
@@ -1060,10 +1121,11 @@ async function _actPlayDemo(index, prizes) {
 //
 // 扇区颜色用内联 fill 属性: CSS 里的 fill 会盖掉 SVG 属性, 写在 CSS 里
 // 就只能靠 nth-child 硬编, 奖品数量一变全乱。
-function _actWheelSvgHtml(prizes, activeIndex) {
+function _actWheelSvgHtml(prizes, activeIndex, themeKey) {
   const list = prizes || [];
   const n = list.length;
   if (!n) return '';
+  const palette = _actTheme(themeKey).palette;
   const cx = 100, cy = 100, r = 92, textR = 66;
   const seg = 360 / n;
   const font = n <= 6 ? 12 : (n <= 9 ? 10 : 9);
@@ -1085,7 +1147,7 @@ function _actWheelSvgHtml(prizes, activeIndex) {
     const [x2, y2] = _actPolar(cx, cy, r, a2);
     const mid = (i + 0.5) * seg;
     const active = i === activeIndex;
-    const fill = ACT_CHRISTMAS[i % ACT_CHRISTMAS.length];
+    const fill = palette[i % palette.length];
     paths += `
       <path d="M ${cx} ${cy} L ${x1.toFixed(2)} ${y1.toFixed(2)} `
         + `A ${r} ${r} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z" `
@@ -1133,14 +1195,52 @@ function _actFlakesHtml(n) {
   return html;
 }
 
+// 元旦新年皮肤: 舞台左右各挂一盏红灯笼 + 8 片金屑飘落。
+// 与飘雪同构, 位置/延迟/时长全部确定性生成; 金色菱形用旋转后的方块画。
+function _actLanternSvg() {
+  return `<svg viewBox="0 0 40 64" aria-hidden="true" focusable="false">
+    <line x1="20" y1="0" x2="20" y2="8" stroke="#f6c453" stroke-width="2"/>
+    <rect x="14" y="7" width="12" height="4" rx="1" fill="#f6c453"/>
+    <ellipse cx="20" cy="26" rx="15" ry="16" fill="#d32f2f" stroke="#f6c453" stroke-width="2"/>
+    <path d="M12 14 Q10 26 12 38 M20 10 V42 M28 14 Q30 26 28 38"
+          fill="none" stroke="#f6c453" stroke-width="1" opacity=".7"/>
+    <rect x="15" y="41" width="10" height="4" rx="1" fill="#f6c453"/>
+    <line x1="20" y1="45" x2="20" y2="58" stroke="#f6c453" stroke-width="2"/>
+    <path d="M16 58 L24 58 L22 63 L18 63 Z" fill="#d32f2f" stroke="#f6c453" stroke-width="1"/>
+  </svg>`;
+}
+
+function _actNewYearDecorHtml(n) {
+  const count = n || 8;
+  let html = '<span class="act-lantern" aria-hidden="true" style="--x:6%;--delay:0s">'
+    + _actLanternSvg() + '</span>'
+    + '<span class="act-lantern" aria-hidden="true" style="--x:94%;--delay:-1.8s">'
+    + _actLanternSvg() + '</span>';
+  for (let i = 0; i < count; i++) {
+    const dur = 5.5 + (i % 4) * 0.8;
+    const delay = -(i * dur / count);
+    html += `<span class="act-spark" aria-hidden="true" style="--x:${(i * 12.5 + 4).toFixed(1)}%;`
+      + `--delay:${delay.toFixed(2)}s;--dur:${dur.toFixed(1)}s;`
+      + `--size:${7 + (i % 3) * 3}px;--drift:${i % 2 ? 24 : -16}px"></span>`;
+  }
+  return html;
+}
+
+function _actStageDecorHtml(themeKey, n) {
+  return _actTheme(themeKey).key === 'newyear'
+    ? _actNewYearDecorHtml(n)
+    : _actFlakesHtml(n);
+}
+
 // 顶部横幅: 只在有进行中的活动时出现。家长已发布但还没到开始日期 / 已过期
 // 都不显示 —— 孩子端只看得见"现在能玩的"。
 function _actBannerHtml() {
   const a = _actKid && _actKid.activity;
   if (!a || a.state !== 'running') return '';
   const left = Math.min(a.remaining_today, a.remaining_total);
+  const theme = _actTheme(a.theme).key;
   return `
-    <button type="button" class="act-banner" data-go-activity="1">
+    <button type="button" class="act-banner" data-go-activity="1" data-act-theme="${theme}">
       <span class="act-banner__ico" aria-hidden="true">🎁</span>
       <span class="act-banner__text">
         <strong>宝石活动 · 幸运转盘</strong>
@@ -1167,11 +1267,12 @@ function renderActivityKid(box) {
   const prizes = a.prizes || [];
   // 上一轮高亮只属于同一个活动: 换了活动 (id 不同) 不把旧落点套到新转盘上。
   const lastWin = (_actLastWin && _actLastWin.activity_id === a.id) ? _actLastWin : null;
+  const theme = _actTheme(a.theme).key;
   box.innerHTML = `
-    <div class="act-kid">
+    <div class="act-kid" data-act-theme="${theme}">
       <div class="act-stage">
-        ${_actFlakesHtml(8)}
-        <div class="act-wheel-stage">${_actWheelSvgHtml(prizes, lastWin ? lastWin.index : -1)}</div>
+        ${_actStageDecorHtml(theme, 8)}
+        <div class="act-wheel-stage">${_actWheelSvgHtml(prizes, lastWin ? lastWin.index : -1, theme)}</div>
         <p class="act-kid__meta">
           今日还可抽 <b>${escapeAttr(String(left))}</b> 次 · 本次活动共 <b>${escapeAttr(String(a.remaining_total))}</b> 次
         </p>
@@ -1197,14 +1298,17 @@ function renderActivityKid(box) {
 // 由 CSS 变量给, 数值全部程序生成 (toFixed / Math.round), 不拼任何用户输入。
 // 容器挂在 .act-wheel-wrap 上 (与转盘平级) —— 放进转盘里会跟着一起转。
 // 1.7s 后自己移除, 不依赖 animationend (jsdom 不触发)。
-function _actBurstConfetti(wrap) {
+function _actBurstConfetti(wrap, themeKey) {
   if (!wrap) return;
   const rnd = (a, b) => (a + Math.random() * (b - a)).toFixed(1);
+  const newyearHues = _actTheme(themeKey).key === 'newyear' ? [0, 8, 42, 48] : null;
   let html = '';
   for (let i = 0; i < 24; i++) {
+    const hue = newyearHues ? newyearHues[i % newyearHues.length]
+      : Math.round(Math.random() * 360);
     html += `<i style="--dx:${rnd(-170, 170)}px;--dy:${rnd(-150, 110)}px;`
       + `--rot:${rnd(-540, 540)}deg;--dur:${rnd(1.1, 1.6)}s;--delay:${rnd(0, 0.18)}s;`
-      + `--hue:${Math.round(Math.random() * 360)}"></i>`;
+      + `--hue:${hue}"></i>`;
   }
   const layer = el(`<div class="act-confetti" aria-hidden="true">${html}</div>`);
   wrap.appendChild(layer);
@@ -1361,13 +1465,14 @@ async function _actSpin(btn) {
 
   // 停稳: 标出停在哪一格 (无论中不中奖), 真中奖才发光 + 喷彩带。
   const gems = Number(prize.gems) || 0;
+  const theme = _actTheme(a.theme).key;
   const wheelNow = document.querySelector('.act-kid .act-wheel');
   if (wheelNow) {
     const hit = wheelNow.querySelectorAll('.act-sector')[index];
     if (hit) hit.classList.add('is-active');
     if (gems > 0) {
       if (hit) hit.classList.add('is-win');
-      _actBurstConfetti(wheelNow.parentElement);
+      _actBurstConfetti(wheelNow.parentElement, theme);
     }
   }
   _actLastWin = { activity_id: a.id, index, gems };
@@ -1410,7 +1515,8 @@ function _actErrorCode(err) {
 
 // 奖品列表的指纹 —— 抽奖前同步一次, 变了才重画转盘。
 function _actPrizeSig(a) {
-  return ((a && a.prizes) || []).map(p => `${p.key}:${p.label}:${p.gems}`).join('|');
+  const prizes = ((a && a.prizes) || []).map(p => `${p.key}:${p.label}:${p.gems}`).join('|');
+  return `${_actTheme(a && a.theme).key}|${prizes}`;
 }
 
 function _actNewToken() {

@@ -483,3 +483,64 @@ def test_spin_zero_gem_prize_writes_no_ledger(app_client):
     assert gems["audit"] == []
     act = app_client.get("/api/kid/activities").json()["activity"]
     assert act["used_total"] == 1
+
+
+def test_save_activity_persists_theme_and_exposes_it_to_kid(app_client):
+    """皮肤随活动保存, 家长端与孩子端读到同一个 theme."""
+    aid = _create(app_client, title="元旦转盘", theme="newyear")
+    admin_items = app_client.get("/api/kid/activities/admin").json()["items"]
+    assert admin_items[0]["theme"] == "newyear"
+
+    r = app_client.post(f"/api/kid/activities/admin/{aid}/publish")
+    assert r.status_code == 200, r.text
+    kid = app_client.get("/api/kid/activities").json()["activity"]
+    assert kid["theme"] == "newyear"
+
+
+def test_save_activity_defaults_theme_to_christmas(app_client):
+    """老客户端/老活动不带 theme 时按圣诞默认, 行为不变."""
+    _create(app_client)
+    item = app_client.get("/api/kid/activities/admin").json()["items"][0]
+    assert item["theme"] == "christmas"
+
+
+def test_save_activity_rejects_unknown_theme(app_client):
+    r = app_client.post("/api/kid/activities/admin", json=_payload(theme="halloween"))
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4036"
+    assert "皮肤" in r.json()["error"]["message"]
+
+
+def test_live_edit_without_theme_keeps_existing_theme(app_client):
+    """就地修改不带 theme 时保留原皮肤; 显式传 theme 才切换."""
+    aid = _create(app_client, theme="newyear")
+    app_client.post(f"/api/kid/activities/admin/{aid}/publish")
+
+    r = app_client.post(
+        "/api/kid/activities/admin",
+        json=_payload(id=aid, live_edit=True, title="改个标题"),
+    )
+    assert r.status_code == 200, r.text
+    item = app_client.get("/api/kid/activities/admin").json()["items"][0]
+    assert item["title"] == "改个标题"
+    assert item["theme"] == "newyear"
+
+    r = app_client.post(
+        "/api/kid/activities/admin",
+        json=_payload(id=aid, live_edit=True, title="改回圣诞", theme="christmas"),
+    )
+    assert r.status_code == 200, r.text
+    item = app_client.get("/api/kid/activities/admin").json()["items"][0]
+    assert item["theme"] == "christmas"
+
+
+def test_publish_rejects_corrupted_theme(app_client):
+    """发布前再校验皮肤: 库里被改成未知值也拦得住."""
+    from app.db import get_conn
+
+    aid = _create(app_client)
+    with get_conn() as conn:
+        conn.execute("UPDATE gem_activities SET theme = 'halloween' WHERE id = %s", (aid,))
+    r = app_client.post(f"/api/kid/activities/admin/{aid}/publish")
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == "4036"
