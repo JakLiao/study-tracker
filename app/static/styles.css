@@ -747,6 +747,14 @@ tr:last-child td { border-bottom: none; }
 .date-tab.active {
   background: var(--accent);
 }
+/* 选中的日期 Tab 必须把 hover 底色一起钉住: 通用
+   button:hover:not(:disabled) 的特异度是 (0,2,1), 高于 .date-tab.active
+   的 (0,2,0) —— 鼠标停在选中的页签上时, 深靛蓝底会被刷成 --surface-2
+   浅底, 而文字仍是 --accent-ink 白色, 变成白字白底看不清 (家长端实测)。
+   与 .cal-mode-btn.active:hover 同一类问题, 见第 3558 行附近。 */
+.date-tab.active:hover:not(:disabled) {
+  background: var(--accent);
+}
 .date-tab .dt-label {
   font-size: var(--fs-body-s);
   font-weight: 700;

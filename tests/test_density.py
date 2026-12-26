@@ -78,6 +78,20 @@ def test_date_tabs_are_compact(css):
     assert "background: var(--accent)" in active
 
 
+def test_date_tab_active_hover_keeps_accent_background(css):
+    """选中的日期 Tab 悬浮时不能被通用 button:hover 刷成浅底.
+
+    回归 (家长端实测): 选中的「今天/昨天/前天」页签上鼠标一停,
+    通用 button:hover:not(:disabled) (0,2,1) 盖过 .date-tab.active
+    (0,2,0), 深靛蓝底变 --surface-2 浅底, 而文字仍是 --accent-ink
+    白色 —— 白字白底看不见。必须有一条 active:hover 规则把底色钉回去。
+    """
+    m = re.search(r"\.date-tab\.active:hover:not\(:disabled\)\s*\{([^}]*)\}", css)
+    assert m, "缺少 .date-tab.active:hover 规则, 悬浮时会被通用按钮 hover 刷浅"
+    assert "background: var(--accent)" in m.group(1), \
+        "选中日期 Tab 悬浮时必须保持 --accent 底色, 否则白字白底"
+
+
 def test_date_tabs_keep_progress_visible(css):
     """压缩不能把"哪天做了几条"弄丢 —— 那是家长判断该不该翻这天的依据。"""
     assert "dt-count" in css
