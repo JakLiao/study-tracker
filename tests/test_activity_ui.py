@@ -1551,3 +1551,102 @@ console.log(JSON.stringify(out));
     assert out["metaBad"] == {"ok": False, "text": "结束日期早于开始日期"}, out
     assert out["metaNoStart"] == {"ok": False, "text": "请选择开始日期"}, out
     assert out["metaNoEnd"] == {"ok": False, "text": "请选择结束日期"}, out
+
+
+def test_admin_dates_use_project_datepicker_and_quick_ranges():
+    """家长端日期: 走项目统一日历 + 快捷胶囊 + 时长回显 + 倒置禁用.
+
+    flatpickr 在 jsdom 里不存在, 所以这里打桩 initDatePickersIn / closeAnyOpenDatePicker
+    并把 window.flatpickr 置真, 让 typeof 保护走「有库」那条分支; 写值则走
+    「没有 _fpInstance 就直接写 input.value」的兜底, 正好把兜底也测到。
+    """
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+w.el = (html) => { const t = w.document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
+const pickerCalls = [];
+const closeCalls = [];
+w.initDatePickersIn = (root) => { pickerCalls.push(root); };
+w.closeAnyOpenDatePicker = () => { closeCalls.push(1); return 0; };
+w.flatpickr = function () {};   // 让 typeof window.flatpickr 检查通过
+w.eval(fs.readFileSync(jsPath, 'utf8')
+  + '\n;globalThis.__setActAdmin = (v) => { _actAdmin = v; };');
+const root = w.document.getElementById('root');
+w.__setActAdmin({ items: [] });
+w.renderActivityAdmin(root);
+const out = {};
+const start = root.querySelector('input[name="start_date"]');
+const end = root.querySelector('input[name="end_date"]');
+const meta = root.querySelector('#act-dates-meta');
+const save = root.querySelector('#act-save');
+const publish = root.querySelector('#act-publish');
+const testBtn = root.querySelector('#act-test-spin');
+const fire = (node, type) => node.dispatchEvent(new w.Event(type, { bubbles: true }));
+
+out.hasDatepickerClass = start.classList.contains('js-datepicker') && end.classList.contains('js-datepicker');
+out.pickerCalled = pickerCalls.length;
+out.pickerRootIsForm = pickerCalls[0] === root.querySelector('#act-form');
+out.closeCalledOnRender = closeCalls.length;
+out.chipCount = root.querySelectorAll('[data-act-quick]').length;
+
+// 预设日期合法 -> 可保存
+out.metaDefaultOk = !meta.classList.contains('is-bad');
+out.saveEnabledDefault = !save.disabled && !publish.disabled;
+
+// 快捷胶囊: 今天起 7 天
+root.querySelector('[data-act-quick="today7"]').click();
+out.startAfterQuick = start.value;
+out.endAfterQuick = end.value;
+out.metaAfterQuick = meta.textContent;
+out.metaAfterQuickBad = meta.classList.contains('is-bad');
+
+// 联动: 先把 prevStart 钉到 2026-12-20 (change 一次 start 就会更新 prevStart),
+// 再把 end 钉到 2026-12-26, 最后把 start 改到 2026-12-28 -> end 应平移成 2027-01-03。
+start.value = '2026-12-20'; fire(start, 'change');
+end.value = '2026-12-26'; fire(end, 'change');
+start.value = '2026-12-28'; fire(start, 'change');
+out.endAfterLink = end.value;
+out.metaAfterLink = meta.textContent;
+
+// 结束日期变化**不**反向联动: 把 end 改到 start 之前 -> 保持倒置, 按钮必须灭
+end.value = '2026-12-27'; fire(end, 'change');
+out.endKeptWhenEndChanges = end.value;
+out.metaInverted = meta.classList.contains('is-bad');
+out.metaInvertedText = meta.textContent;
+out.saveDisabledWhenInverted = save.disabled && publish.disabled;
+// 测试抽奖只看奖品合法性, 不该被日期连坐
+out.testBtnStillEnabled = !testBtn.disabled;
+console.log(JSON.stringify(out));
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out["hasDatepickerClass"] is True, out
+    assert out["pickerCalled"] == 1, out
+    assert out["pickerRootIsForm"] is True, out
+    assert out["closeCalledOnRender"] == 1, out
+    assert out["chipCount"] == 3, out
+    assert out["metaDefaultOk"] is True, out
+    assert out["saveEnabledDefault"] is True, out
+    assert out["endAfterQuick"] > out["startAfterQuick"], out      # ISO 日期按字典序比即可
+    assert len(out["startAfterQuick"]) == 10 and len(out["endAfterQuick"]) == 10, out
+    assert out["metaAfterQuickBad"] is False, out
+    assert "共 7 天" in out["metaAfterQuick"], out
+    assert out["endAfterLink"] == "2027-01-03", out
+    assert "共 7 天" in out["metaAfterLink"], out
+    assert out["endKeptWhenEndChanges"] == "2026-12-27", out
+    assert out["metaInverted"] is True, out
+    assert out["metaInvertedText"] == "结束日期早于开始日期", out
+    assert out["saveDisabledWhenInverted"] is True, out
+    assert out["testBtnStillEnabled"] is True, out

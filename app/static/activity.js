@@ -355,10 +355,16 @@ function _actFormHtml(target) {
         <input name="title" maxlength="20" placeholder="例如：幸运转盘"
                value="${escapeAttr(a ? a.title : '')}" />
       </label>
-      <div class="act-form__row">
-        <label>开始日期<input name="start_date" type="date" value="${escapeAttr(startDate)}" /></label>
-        <label>结束日期<input name="end_date" type="date" value="${escapeAttr(endDate)}" /></label>
+      <div class="act-form__dates">
+        <label>开始日期<input name="start_date" type="date" class="js-datepicker" value="${escapeAttr(startDate)}" /></label>
+        <label>结束日期<input name="end_date" type="date" class="js-datepicker" value="${escapeAttr(endDate)}" /></label>
       </div>
+      <div class="act-quick">
+        <button type="button" class="act-chip" data-act-quick="today3">今天起 3 天</button>
+        <button type="button" class="act-chip" data-act-quick="today7">今天起 7 天</button>
+        <button type="button" class="act-chip" data-act-quick="nextweekend">下周末</button>
+      </div>
+      <p class="act-dates__meta" id="act-dates-meta"></p>
       <div class="act-form__row">
         <label>每日可抽次数<input name="daily_limit" type="number" min="1" max="100"
                value="${a ? a.daily_limit : 3}" /></label>
@@ -397,22 +403,35 @@ function _actCollectPrizes(box) {
   return out;
 }
 
-// 概率合计实时刷新 + 按钮可用性。
-function _actRefreshTotal(box) {
-  const prizes = _actCollectPrizes(box);
+// 统一刷新: 奖品 + 日期 -> 合计文案 / 日期 meta / 按钮可用性。
+// 保存与发布要求「奖品合法 **且** 日期合法」; 测试抽奖只看奖品 (与现状一致)。
+// 不加标题/次数门禁 —— 预设表单标题为空时保存必须可用 (既有断言), 越界交给服务端拒。
+function _actRefreshForm(form) {
+  const prizes = _actCollectPrizes(form);
   const total = _actPrizeTotal(prizes);
-  const ok = _actIsValid(prizes);
-  const tip = box.querySelector('#act-prize-total');
+  const prizeOk = _actIsValid(prizes);
+  const tip = form.querySelector('#act-prize-total');
   if (tip) {
     tip.textContent = `概率合计 ${total}%`;
-    tip.classList.toggle('is-ok', ok);
-    tip.classList.toggle('is-bad', !ok);
+    tip.classList.toggle('is-ok', prizeOk);
+    tip.classList.toggle('is-bad', !prizeOk);
   }
+  const startEl = form.querySelector('input[name="start_date"]');
+  const endEl = form.querySelector('input[name="end_date"]');
+  const meta = _actDatesMeta(startEl ? startEl.value : '', endEl ? endEl.value : '');
+  const metaEl = form.querySelector('#act-dates-meta');
+  if (metaEl) {
+    metaEl.textContent = meta.text;
+    metaEl.classList.toggle('is-bad', !meta.ok);
+  }
+  const ok = prizeOk && meta.ok;
   ['#act-save', '#act-publish'].forEach(sel => {
-    const btn = box.querySelector(sel);
+    const btn = form.querySelector(sel);
     if (btn) btn.disabled = !ok;
   });
-  return prizes;
+  const testBtn = form.querySelector('#act-test-spin');
+  if (testBtn) testBtn.disabled = !prizeOk;
+  return { prizes, total, prizeOk, dateOk: meta.ok };
 }
 
 // 正在进行的活动卡片。
@@ -460,6 +479,9 @@ function _actDraftsHtml(drafts) {
 }
 
 function renderActivityAdmin(root) {
+  // flatpickr 浮层挂在 body 下, 重画表单后不收会残留并挡住「保存」的点击命中。
+  // 家长端所有重画路径 (切目标 / loadGemsPage) 都经过这里。
+  if (typeof closeAnyOpenDatePicker === 'function') closeAnyOpenDatePicker();
   const items = _actItems();
   const live = _actLive();
   const drafts = _actDraftList();
@@ -496,19 +518,66 @@ function _bindActivityAdmin(root, initialTarget) {
   let target = initialTarget;
 
   const rowsBox = box.querySelector('.act-prize-rows');
-  rowsBox.addEventListener('input', () => _actRefreshTotal(form));
+
+  // ---- 日期: 项目统一日历 + 快捷胶囊 + 起止联动 ----
+  const startInput = form.querySelector('input[name="start_date"]');
+  const endInput = form.querySelector('input[name="end_date"]');
+  // prevStart 只在「开始日期变了」时更新 —— 联动要用改动前的值算原时长。
+  let prevStart = startInput ? startInput.value : '';
+
+  // 程序化写日期: 有 flatpickr 实例走 setDate (同步可见框), 否则直接写 value。
+  // 第二参 false = 不触发 onChange、不派发 change, 避免递归。
+  const setDateValue = (input, value) => {
+    if (!input) return;
+    const inst = input._fpInstance;
+    if (inst && typeof inst.setDate === 'function') inst.setDate(value, false);
+    else input.value = value;
+  };
+
+  const onDateChange = () => {
+    if (!startInput || !endInput) return;
+    if (startInput.value !== prevStart) {
+      const synced = _actSyncEndDate(startInput.value, endInput.value, prevStart);
+      if (synced !== endInput.value) setDateValue(endInput, synced);
+      prevStart = startInput.value;
+    }
+    _actRefreshForm(form);
+  };
+
+  // flatpickr 4.6.13 触发 onChange 后会额外派发**冒泡**的 change 到原生 input,
+  // 日历点选 / 手打回车 / 手打失焦三条路径都覆盖; 原生 date 框同样派发冒泡 change。
+  // 所以表单级一个 change 监听就够, 不用往 inst.config.onChange 里 push。
+  form.addEventListener('change', onDateChange);
+
+  // jsdom 与库加载失败时都没有 flatpickr —— 缺这层保护会直接炸。
+  if (typeof initDatePickersIn === 'function' && window.flatpickr) {
+    initDatePickersIn(form);
+  }
+
+  form.querySelectorAll('[data-act-quick]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const range = _actQuickRange(btn.dataset.actQuick, _actToday());
+      if (!range) return;
+      setDateValue(startInput, range.start);
+      setDateValue(endInput, range.end);
+      prevStart = startInput ? startInput.value : '';
+      _actRefreshForm(form);
+    });
+  });
+
+  rowsBox.addEventListener('input', () => _actRefreshForm(form));
   rowsBox.addEventListener('click', (ev) => {
     const del = ev.target.closest('.act-prize-del');
     if (!del) return;
     del.closest('[data-prize-row]').remove();
-    _actRefreshTotal(form);
+    _actRefreshForm(form);
   });
   box.querySelector('#act-add-prize').addEventListener('click', () => {
     const idx = rowsBox.querySelectorAll('[data-prize-row]').length;
     rowsBox.appendChild(el(_actPrizeRowHtml(null, idx)));
-    _actRefreshTotal(form);
+    _actRefreshForm(form);
   });
-  _actRefreshTotal(form);
+  _actRefreshForm(form);
 
   // 收集表单内容。id 只在编辑某条具体活动时才带 ——
   // 新建活动必须**不带 id**, 否则服务端会把它当成"改这条", 线上活动就被改掉了。
