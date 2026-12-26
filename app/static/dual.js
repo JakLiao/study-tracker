@@ -568,14 +568,67 @@ async function renderKidBoard(b, root) {
   }
 }
 
-// ====== 孩子端 · 贴纸册日历 (规范 §4.3) ======
+// ====== 孩子端 · 贴纸册日历 (规范 §4.3 / 2026-12-26 收集册改造) ======
 
-// 当天贴纸状态: 全完成 / 部分完成 / 留白。
-function kidStickerState(day) {
-  if (!day || !day.total) return 'none';
-  if (day.required > 0 && day.required_done === day.required) return 'full';
-  if (day.settled > 0 || day.required_done > 0) return 'half';
-  return 'todo';
+// 贴纸系列 (2026-12-26): 两套主题各 8 款; 形状按"自 1970-01-01 起的天序号 % 8"
+// 轮换 —— 同一天永远同一款, 连续 8 天恰好 8 款各一次, 不用 Math.random。
+const KID_STICKER_THEMES = [
+  { key: 'food',  label: '美食' },
+  { key: 'space', label: '宇宙' },
+];
+const KID_STICKER_THEME_STORE = 'st.kid.stickerTheme';
+const KID_STICKER_SLOT_COUNT = 10;
+
+// 格子五态 (2026-12-26): full 贴好啦 / half 还差一点 / wait 贴纸位 /
+// rest 休息日 / future 待揭晓。选做永远不参与贴纸; 全跳过仍是贴纸位 (还能补做)。
+function kidStickerState(day, ds, today) {
+  if (ds > today) return 'future';                      // 待揭晓 (不看完成情况)
+  if (!day || !day.required) return 'rest';             // 休息日: 没作业 / 只有选做
+  if (day.required_done >= day.required) return 'full'; // 贴好啦
+  if (day.required_done > 0) return 'half';             // 还差一点
+  return 'wait';                                        // 贴纸位 (含全部跳过)
+}
+
+// 贴纸的 aria-label 尾巴 —— 只用孩子听得懂的词, 不出现"完成率/必做/选做"。
+function kidStickerLabel(state, day) {
+  if (state === 'full') return '贴好啦';
+  if (state === 'half') return '还差一点';
+  if (state === 'wait') return '贴纸位';
+  if (state === 'rest') return '休息日';
+  const n = day && day.required ? day.required : 0;
+  return n > 0 ? `待揭晓，${n} 项` : '待揭晓';
+}
+
+function _kidStickerYM(year, month) {
+  return `${year}-${String(month).padStart(2, '0')}`;
+}
+
+// 当前月份用哪套主题: 存过且月份对得上就用存的; 否则按年月奇偶轮换默认
+// (2026-12 -> food 美食; 2026-11 -> space 宇宙)。只认当前查看的月份, 翻月各算各的。
+function kidStickerTheme(year, month) {
+  try {
+    const raw = localStorage.getItem(KID_STICKER_THEME_STORE);
+    const saved = raw ? JSON.parse(raw) : null;
+    if (saved && saved.month === _kidStickerYM(year, month)
+        && (saved.theme === 'food' || saved.theme === 'space')) return saved.theme;
+  } catch (e) { /* 隐私模式 / 坏数据: 回退默认 */ }
+  return (year * 12 + month) % 2 === 0 ? 'food' : 'space';
+}
+
+function setKidStickerTheme(year, month, theme) {
+  if (theme !== 'food' && theme !== 'space') return;
+  try {
+    localStorage.setItem(KID_STICKER_THEME_STORE,
+      JSON.stringify({ month: _kidStickerYM(year, month), theme }));
+  } catch (e) { /* 不记住 */ }
+}
+
+// 某天某主题用哪一款: 天序号 % 8 -> symbol i-stick-{food|space}-{1..8}。
+function kidStickerShape(ds, theme) {
+  const t = theme === 'space' ? 'space' : 'food';
+  const ms = Date.UTC(+ds.slice(0, 4), +ds.slice(5, 7) - 1, +ds.slice(8, 10));
+  const idx = Math.floor(ms / 86400000) % 8;
+  return { theme: t, idx, symbol: `i-stick-${t}-${idx + 1}` };
 }
 
 // 按天取一次当天作业 (只为挑贴纸的学科色)。缓存住, 翻月份时不会重复拉。
