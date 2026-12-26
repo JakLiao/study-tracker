@@ -5061,14 +5061,18 @@ footer { padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px))
   color: var(--ink-2);
 }
 
-/* ===== 27.4 孩子端 · 贴纸册日历 (规范 §4.3) ===== */
+/* ===== 27.4 孩子端 · 贴纸册日历 (规范 §4.3 / 2026-12-26 收集册改造) ===== */
 .kid-cell { position: relative; }
-.kid-cell--none { background: transparent; }
-.kid-cell--todo { background: var(--paper-3); }
+.kid-cell--rest { background: transparent; }
+.kid-cell--wait { background: var(--paper-3); }
 .kid-cell--full,
 .kid-cell--half { background: var(--paper-2); }
 /* 今天的格子: 一圈手绘感虚线框 (规范 §4.3)。 */
 .kid-cell--today { outline: 2px dashed var(--warn-ink); outline-offset: -2px; }
+/* 待揭晓 (未来日期): 透明底, 不提前给完成的样子。 */
+.kid-cell--future { background: transparent; }
+
+/* 贴纸: 满色 (颜色由 JS 的 style.color = 学科色给; 形状决定是哪一款)。 */
 .kid-sticker {
   display: block;
   width: 16px;
@@ -5076,8 +5080,132 @@ footer { padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px))
   margin: 0 auto;
   color: var(--c-语);
 }
-.kid-sticker--full { color: var(--s-yu-c); }
-.kid-sticker--half { opacity: .45; }
+/* 还差一点: 同一款小号贴纸, 仍是满色 —— 不灰 (2026-12-26 改造)。 */
+.kid-sticker--half { width: 12px; height: 12px; }
+/* 金边限定: 每页第 10 枚。不动形状与学科色, 只描一圈金 + 轻微呼吸。 */
+.kid-sticker--gold {
+  filter: drop-shadow(0 0 1.5px #f2b705) drop-shadow(0 0 1.5px #f2b705);
+  animation: kid-sticker-gold 1.8s ease-in-out infinite;
+}
+@keyframes kid-sticker-gold {
+  0%, 100% { filter: drop-shadow(0 0 1.5px #f2b705) drop-shadow(0 0 1.5px #f2b705); }
+  50% { filter: drop-shadow(0 0 3.5px #f2b705) drop-shadow(0 0 3.5px #f2b705); }
+}
+/* 贴纸位 (wait): 虚线圆角空位, 等着被贴上。 */
+.kid-sticker-slot {
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: 0 auto;
+  border: 1.5px dashed var(--ink-2);
+  border-radius: 6px;
+  opacity: .55;
+}
+/* 未来剪影: 更浅。 */
+.kid-sticker-slot--future { opacity: .35; }
+/* 休息日: 不抢眼的浅灰小圆点。 */
+.kid-rest-dot {
+  display: block;
+  width: 5px;
+  height: 5px;
+  margin: 6px auto 0;
+  border-radius: 50%;
+  background: var(--paper-3);
+}
+/* 未来有作业: 右上角小字 "N 项"。 */
+.kid-future-count {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  font-size: 10px;
+  color: var(--ink-2);
+}
+/* 刚贴上的贴纸弹一下 (JS 只在"由非 full 变 full"那一刻加类)。 */
+@keyframes kid-sticker-pop {
+  0% { transform: scale(.3) rotate(-12deg); opacity: 0; }
+  70% { transform: scale(1.18) rotate(4deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0); }
+}
+.kid-sticker--pop { animation: kid-sticker-pop .45s cubic-bezier(.2,1.4,.4,1) both; }
+
+/* ===== 27.4.1 贴纸册收集条 (孩子端, 2026-12-26) ===== */
+.kid-book {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  background: var(--paper-2);
+  border-radius: 12px;
+}
+/* .kid-book 自己有 display:flex, 会盖掉 UA 的 [hidden] —— 必须显式关掉。 */
+.kid-book[hidden] { display: none; }
+.kid-book__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.kid-book__page { font-weight: 700; color: var(--ink); }
+.kid-book__themes { display: flex; gap: 6px; margin-left: auto; }
+.kid-book__theme {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--paper-3);
+  color: var(--ink-2);
+  font-size: var(--fs-body);
+  cursor: pointer;
+}
+.kid-book__theme.is-active,
+.kid-book__theme[aria-pressed="true"] {
+  background: var(--s-yu-t);
+  border-color: var(--s-yu-c);
+  color: var(--s-yu-c);
+  font-weight: 700;
+}
+.kid-book__slots { display: flex; gap: 4px; flex-wrap: wrap; }
+.kid-book__slot {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1px dashed var(--ink-2);
+  opacity: .55;
+}
+.kid-book__slot.is-on {
+  border: 1px solid var(--s-yu-c);
+  background: var(--s-yu-c);
+  opacity: 1;
+}
+.kid-book__goal { margin: 0; font-size: var(--fs-body); color: var(--ink-2); }
+.kid-book__goal--ready { font-weight: 700; color: var(--warn-ink); }
+.kid-book__claim {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--s-yu-c);
+  color: #fff;
+  font-size: var(--fs-body);
+  font-weight: 700;
+  cursor: pointer;
+  align-self: flex-start;
+}
+.kid-book__claim:disabled { opacity: .6; cursor: default; }
+.kid-book__totals { margin: 0; font-size: 13px; color: var(--text-3); }
+.kid-book__today { margin: 0; font-size: var(--fs-body); color: var(--ink-2); }
+.kid-book__today-btn {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--s-yu-c);
+  font-size: var(--fs-body);
+  font-weight: 700;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+}
+@media (prefers-reduced-motion: reduce) {
+  .kid-sticker--pop,
+  .kid-sticker--gold { animation: none; transition: none; }
+}
 
 /* ===== 27.5 孩子端 · 我的成绩单 (规范 §4.4) ===== */
 .kid-report { display: flex; flex-direction: column; gap: var(--space-3); }

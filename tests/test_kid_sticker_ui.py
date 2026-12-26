@@ -67,3 +67,43 @@ def test_sixteen_sticker_symbols_are_wellformed_and_current_color_only():
     # 五角星还在 (星星罐 / 庆祝层 / 勋章在用), 小红花没动
     assert "i-kid-sticker" in blocks
     assert "i-flower" in blocks
+
+# ====== CSS 断言 (styles.css) ======
+
+def _css_no_comments() -> str:
+    return re.sub(r"/\*.*?\*/", "", CSS.read_text(encoding="utf-8"), flags=re.S)
+
+
+def test_css_old_kid_cell_states_removed_new_states_present():
+    css = _css_no_comments()
+    assert ".kid-cell--none" not in css
+    assert ".kid-cell--todo" not in css
+    assert ".kid-sticker--half { opacity" not in css
+    for sel in (".kid-cell--full", ".kid-cell--half", ".kid-cell--rest", ".kid-cell--wait",
+                ".kid-cell--future", ".kid-sticker-slot", ".kid-sticker-slot--future",
+                ".kid-rest-dot", ".kid-future-count", ".kid-sticker--gold", ".kid-sticker--pop"):
+        assert sel in css, f"缺少样式: {sel}"
+    m = re.search(r"\.kid-sticker--half\s*\{([^}]*)\}", css)
+    assert m and "12px" in m.group(1) and "opacity" not in m.group(1)
+
+
+def test_css_book_rules_and_hidden_guard():
+    css = _css_no_comments()
+    # .kid-book 自己有 display:flex, 不写这条会盖掉 UA 的 [hidden]
+    assert re.search(r"\.kid-book\[hidden\]\s*\{\s*display:\s*none\s*;?\s*\}", css)
+    for sel in (".kid-book__top", ".kid-book__page", ".kid-book__themes", ".kid-book__theme",
+                ".kid-book__slots", ".kid-book__slot", ".kid-book__slot.is-on",
+                ".kid-book__goal", ".kid-book__goal--ready", ".kid-book__claim",
+                ".kid-book__totals", ".kid-book__today", ".kid-book__today-btn"):
+        assert sel in css, f"缺少样式: {sel}"
+    for sel in (".kid-book__theme", ".kid-book__claim", ".kid-book__today-btn"):
+        m = re.search(re.escape(sel) + r"\s*\{([^}]*)\}", css)
+        assert m and "min-height: 44px" in m.group(1), f"{sel} 可点区域需 >= 44px"
+    assert ":has(" not in css
+
+
+def test_css_reduced_motion_turns_off_sticker_animations():
+    css = _css_no_comments()
+    blocks = re.findall(r"@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?)\n\}", css)
+    assert any(".kid-sticker--pop" in b and ".kid-sticker--gold" in b and "animation: none" in b
+               for b in blocks), "prefers-reduced-motion 里要关掉贴纸动画"
