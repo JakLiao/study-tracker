@@ -124,7 +124,10 @@ function _petHtml() {
       : '<button class="primary" data-go="shop">求取创世雷</button>';
     return `
       <div class="pet-stage">
-        ${_petImg(PET_ASSET + '/pets/fox/egg_stage_0.webp', '神秘蛋', 'pet-art')}
+        <div class="pet-egg">
+          ${_petImg(PET_ASSET + '/pets/fox/egg_stage_0.webp', '神秘蛋', 'pet-art pet-art--egg')}
+          <span class="pet-egg__motes" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        </div>
         <h3>神秘蛋 · 蕴灵</h3>
         <p class="muted">${p.has_thunder ? '创世雷已入掌中，可随时引雷破壳' : '尚缺一道创世雷，方可引动破壳之机'}</p>
         ${btn}
