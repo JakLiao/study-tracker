@@ -655,10 +655,46 @@ function dominantSubject(items) {
   return keys[0];
 }
 
-// 贴纸册。格子还是原来的 .cal-cell (移动端布局与既有 CSS 继续适用),
-// 里面的贴纸是 .kid-sticker。
+// ====== 孩子端 · 贴纸册收集条与领奖 (2026-12-26 收集册改造) ======
+//
+// 数据: _kidBook = GET /kid/stickers/summary 的原样对象 (只存当前查看的月)。
+// 它只是增强 (收集条 / 金边): 拉不到就置 null, 格子照样按状态渲染, 只是没有金边。
+
+let _kidBook = null;
+
+async function loadKidStickerBook(year, month) {
+  try {
+    const r = await api('GET', `/kid/stickers/summary?year=${year}&month=${month}`);
+    _kidBook = r && typeof r === 'object' ? r : null;
+  } catch (e) {
+    _kidBook = null;  // 摘要失败不拖垮日历
+  }
+  return _kidBook;
+}
+
+// 摘要必须属于当前画的这个月 (切月时旧摘要还没被替换掉, 不能串用)。
+function _kidBookFor(r) {
+  if (!_kidBook || !_kidBook.month) return null;
+  if (_kidBook.month.year !== r.year || _kidBook.month.month !== r.month) return null;
+  return _kidBook;
+}
+
+// 贴纸册 (2026-12-26 收集册改造): 格子还是原来的 .cal-cell (移动端布局与既有 CSS
+// 继续适用), 里面按五态画: 满色贴纸 / 小号贴纸 / 贴纸位 / 休息日圆点 / 未来剪影。
+// 收集条 (#kid-sticker-book) 在格子画完后由 renderKidStickerBook 补上。
 function renderKidCalendar(grid, r) {
+  // 重画前先记下旧格子里哪些日子已经是"贴好啦" —— 用来判断这次要不要播 pop:
+  // 首次渲染 / 翻月时旧格子里没有这个月的日子 → 不播; 点完成后重画由非 full 变
+  // full 的那一天 → 播一次。
+  const prevFull = {};
+  grid.querySelectorAll('.kid-cell[data-date]').forEach(c => {
+    prevFull[c.dataset.date] = !!c.querySelector('.kid-sticker--full');
+  });
   grid.innerHTML = '';
+  const t = todayStr();
+  const theme = kidStickerTheme(r.year, r.month);
+  const book = _kidBookFor(r);
+  const goldSet = new Set(book && book.month ? (book.month.gold_dates || []) : []);
   for (let i = 0; i < r.first_weekday; i++) {
     grid.appendChild(el('<div class="cal-cell blank"></div>'));
   }
@@ -666,24 +702,37 @@ function renderKidCalendar(grid, r) {
     const ds = dateStr(r.year, r.month, d);
     const day = (r.days || {})[ds];
     const weekday = (r.first_weekday + d - 1) % 7;
-    const state = kidStickerState(day);
-    const sticker = state === 'none' || state === 'todo'
-      ? ''
-      : `<svg class="kid-sticker kid-sticker--${state}" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#i-kid-sticker"></use></svg>`;
-    const label = state === 'full' ? '全部完成'
-      : state === 'half' ? '完成了一部分'
-      : day && day.total ? '还没开始' : '没有作业';
-    const cell = el(`<button class="cal-cell kid-cell kid-cell--${state} ${ds === _calSelected ? 'selected' : ''} ${weekday >= 5 ? 'we' : ''} ${ds === todayStr() ? 'is-today kid-cell--today' : ''}"
+    const state = kidStickerState(day, ds, t);
+    let inner = '';
+    if (state === 'full' || state === 'half') {
+      const shape = kidStickerShape(ds, theme);
+      const gold = goldSet.has(ds) ? ' kid-sticker--gold' : '';
+      const pop = state === 'full' && ds in prevFull && !prevFull[ds] ? ' kid-sticker--pop' : '';
+      inner = `<svg class="kid-sticker kid-sticker--${state}${gold}${pop}" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#${shape.symbol}"></use></svg>`;
+    } else if (state === 'wait') {
+      inner = '<span class="kid-sticker-slot" aria-hidden="true"></span>';
+    } else if (state === 'rest') {
+      inner = '<span class="kid-rest-dot" aria-hidden="true"></span>';
+    } else {
+      // 待揭晓: 浅色虚线空位; 只有有必做的日子才带 "N 项" 角标 (选做不计入数字)
+      const n = day && day.required ? day.required : 0;
+      inner = '<span class="kid-sticker-slot kid-sticker-slot--future" aria-hidden="true"></span>'
+        + (n > 0 ? `<span class="kid-future-count">${n} 项</span>` : '');
+    }
+    const label = kidStickerLabel(state, day);
+    const cell = el(`<button class="cal-cell kid-cell kid-cell--${state} ${ds === _calSelected ? 'selected' : ''} ${weekday >= 5 ? 'we' : ''} ${ds === t ? 'is-today kid-cell--today' : ''}"
         data-date="${ds}" aria-label="${ds} ${label}">
       <span class="cal-day">${d}</span>
-      ${sticker}
+      ${inner}
     </button>`);
     cell.addEventListener('click', () => selectDate(ds));
     grid.appendChild(cell);
   }
-  // 贴纸的学科色要按天取, 拿到之后再补上 (先画出来, 别让颜色把整页卡住)。
+  // 贴纸的学科色要按天取, 拿到之后再补上。只有"有贴纸"的日子 (full / half) 才
+  // 需要取: 必做有完成过、且不是未来 → 少发一堆无谓请求。
   Object.keys(r.days || {}).forEach(ds => {
-    if (!r.days[ds] || !r.days[ds].total) return;
+    const day = r.days[ds];
+    if (!day || !day.required || !day.required_done || ds > t) return;
     kidDayItems(ds).then(info => {
       const subj = dominantSubject(info.items || []);
       if (!subj) return;
@@ -694,6 +743,105 @@ function renderKidCalendar(grid, r) {
       });
     }).catch(() => {});
   });
+  renderKidStickerBook(r);
+}
+
+// 收集条: 页码 + 10 格进度 + 目标文案 + 主题 chip + 累计行 + 今日条。
+function renderKidStickerBook(r) {
+  const box = document.getElementById('kid-sticker-book');
+  if (!box) return;
+  const book = _kidBookFor(r);
+  if (!book) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  box.hidden = false;
+  const size = book.page_size || KID_STICKER_SLOT_COUNT;
+  const progress = Math.max(0, Math.min(size, book.page_progress || 0));
+  const claimable = book.claimable_count || 0;
+  const theme = kidStickerTheme(r.year, r.month);
+
+  let html = '';
+  html += '<div class="kid-book__top">'
+    + `<span class="kid-book__page">第 ${book.page_no} 页 · 已集 ${progress}/${size}</span>`
+    + '<div class="kid-book__themes" role="group" aria-label="贴纸主题">'
+    + KID_STICKER_THEMES.map(t =>
+        `<button type="button" class="kid-book__theme${t.key === theme ? ' is-active' : ''}" data-theme="${t.key}" aria-pressed="${t.key === theme ? 'true' : 'false'}">${t.label}</button>`
+      ).join('')
+    + '</div></div>';
+  html += '<div class="kid-book__slots" aria-hidden="true">'
+    + Array.from({ length: size }, (_, i) => `<span class="kid-book__slot${i < progress ? ' is-on' : ''}"></span>`).join('')
+    + '</div>';
+  if (claimable > 0) {
+    const ready = claimable > 1 ? `集满 ${claimable} 页啦！点「拆礼物」` : '集满啦！点「拆礼物」';
+    html += `<p class="kid-book__goal kid-book__goal--ready">${ready}</p>`;
+    html += '<button type="button" id="kid-book-claim" class="kid-book__claim">拆礼物</button>';
+  } else {
+    html += `<p class="kid-book__goal">再集 ${size - progress} 枚拼满这一页 → 1 颗能量石 + 金边限定贴纸</p>`;
+  }
+  const best = book.best_streak || 0;
+  html += '<p class="kid-book__totals">'
+    + (best > 0 ? `累计 ${book.total_full} 枚 · 最长连续 ${best} 天` : `累计 ${book.total_full} 枚`)
+    + '</p>';
+  // 今日条只在本月视图显示; 今天的状态决定说什么 (休息日 / 贴好啦 / 去写作业)
+  const t = todayStr();
+  if (r.year === +t.slice(0, 4) && r.month === +t.slice(5, 7)) {
+    const ts = kidStickerState((r.days || {})[t], t, t);
+    if (ts === 'full') {
+      html += '<p class="kid-book__today">今天贴好啦！</p>';
+    } else if (ts === 'rest') {
+      html += '<p class="kid-book__today">今天休息，好好玩～</p>';
+    } else {
+      const tip = ts === 'half' ? '今天还差一点就贴好啦 → 去写今天的作业' : '今天还没贴贴纸 → 去写今天的作业';
+      html += `<p class="kid-book__today"><button type="button" class="kid-book__today-btn">${tip}</button></p>`;
+    }
+  }
+  box.innerHTML = html;
+  box.querySelectorAll('.kid-book__theme').forEach(b => {
+    b.addEventListener('click', () => {
+      setKidStickerTheme(r.year, r.month, b.dataset.theme);
+      renderKidCalendar(document.getElementById('cal-grid'), r);  // 不请求后端
+    });
+  });
+  const claimBtn = document.getElementById('kid-book-claim');
+  if (claimBtn) claimBtn.addEventListener('click', claimStickerPage);
+  const todayBtn = box.querySelector('.kid-book__today-btn');
+  if (todayBtn) todayBtn.addEventListener('click', () => switchTab('board'));
+}
+
+// 拆礼物: 领一页奖励 (1 颗能量石)。请求中按钮 disabled; 失败 toast + 恢复可点。
+async function claimStickerPage() {
+  const btn = document.getElementById('kid-book-claim');
+  if (btn) btn.disabled = true;
+  try {
+    const resp = await api('POST', '/kid/stickers/pages/claim');
+    const month = _kidBook ? _kidBook.month : null;
+    _kidBook = Object.assign({}, resp.summary, { month: month });
+    renderKidStickerBook(_calData);
+    if (resp.claimed) showStickerClaim(resp.claimed);
+  } catch (e) {
+    toast('拆礼物失败，再试一次');
+    const again = document.getElementById('kid-book-claim');
+    if (again) again.disabled = false;
+  }
+}
+
+// 拆礼物庆祝层: 复用 .celebrate 全套样式 (与 showCelebrate 同结构); 不做落星动画。
+function showStickerClaim(claimed) {
+  const old = document.querySelector('.celebrate');
+  if (old) old.remove();
+  const layer = el(`<div class="celebrate" role="dialog" aria-label="拆礼物">
+    <div class="celebrate__card">
+      <p class="celebrate__title">第 ${claimed.page_no} 页拼满啦！</p>
+      <p class="celebrate__stars">获得 ${claimed.quantity} 颗${escapeAttr(claimed.item_name)}，已经放进背包，去喂灵狐吧</p>
+      <button type="button" class="celebrate__close">好耶</button>
+    </div>
+  </div>`);
+  const close = () => { if (layer.parentNode) layer.parentNode.removeChild(layer); };
+  layer.querySelector('.celebrate__close').addEventListener('click', close);
+  layer.addEventListener('click', (e) => { if (e.target === layer) close(); });
+  document.body.appendChild(layer);
 }
 
 // ====== 孩子端 · 日历当日详情 ======
