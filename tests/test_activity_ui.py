@@ -490,7 +490,10 @@ let gemPending = null;
 w._playGemAnimation = (n, opts) => { gemCalls.push(n); return new Promise(r => { gemPending = r; }); };
 w.eval(fs.readFileSync(jsPath, 'utf8')
   + '\n;globalThis.__setActKid = (v) => { _actKid = v; };'
-  + '\n;globalThis.__getActWheelTurns = () => _actWheelTurns;');
+  + '\n;globalThis.__getActWheelTurns = () => _actWheelTurns;'
+  + '\n;globalThis.__shrinkSpin = () => { ACT_SPIN.accel = 0.01; ACT_SPIN.decel = 0.02;'
+  + ' ACT_SPIN.settle = 0.01; ACT_SPIN.fallbackMs = 100; };');
+w.__shrinkSpin();   // 引擎 3.9s 太慢: 缩到 40ms, 现有 400ms 等待窗口足够
 const box = w.document.getElementById('box');
 const out = {};
 const spins = () => calls.filter(c => c.path.endsWith('/spin'));
@@ -513,12 +516,6 @@ const degOf = (s) => {
   const m = /rotate\((-?[\d.]+)deg\)/.exec(s || '');
   return m ? parseFloat(m[1]) : null;
 };
-// jsdom 没有 CSS transition, transitionend 不触发 —— 定时补一个,
-// 免得每个用例都去等 4.2s 的兜底。
-const kicker = setInterval(() => {
-  const wl = w.document.querySelector('.act-kid .act-wheel');
-  if (wl) wl.dispatchEvent(new w.Event('transitionend'));
-}, 5);
 
 (async () => {
   // --- 横幅: 只在进行中出现 ---
@@ -660,7 +657,6 @@ const kicker = setInterval(() => {
   w.__setActKid({ activity: activity() });
   w.renderActivityKid(box);
 
-  clearInterval(kicker);
   console.log(JSON.stringify(out));
 })();
 """
@@ -753,7 +749,10 @@ w.toast = () => {};
 // pet.js 和 activity.js 放进同一次 eval —— 浏览器里多个 classic script 共享
 // 同一个全局词法环境 (activity.js 的 `let _actKid` 对 pet.js 可见),
 // 分开 eval 的话 jsdom 不会共享, 测不到真实行为。
-w.eval(fs.readFileSync(petPath, 'utf8') + '\n' + fs.readFileSync(actPath, 'utf8'));
+w.eval(fs.readFileSync(petPath, 'utf8') + '\n' + fs.readFileSync(actPath, 'utf8')
+  + '\n;globalThis.__shrinkSpin = () => { ACT_SPIN.accel = 0.01; ACT_SPIN.decel = 0.02;'
+  + ' ACT_SPIN.settle = 0.01; ACT_SPIN.fallbackMs = 100; };');
+w.__shrinkSpin();
 (async () => {
   const root = w.document.getElementById('view-pet');
   // 余额基线先对齐 —— 别让 _maybePlayGemAnimation 弹动画 (jsdom 没有真视频)
@@ -775,13 +774,8 @@ w.eval(fs.readFileSync(petPath, 'utf8') + '\n' + fs.readFileSync(actPath, 'utf8'
   out.paneHasWheel = !!root.querySelector('.pet-body .act-wheel');
   // 中奖后余额基线要跟着更新 —— 否则下次进灵宠页, _maybePlayGemAnimation
   // 会把这份奖励再庆祝一遍 (jsdom 没有真视频, 动画弹层会挂在那, 不影响断言)
-  const kicker = setInterval(() => {
-    const wl = w.document.querySelector('.act-kid .act-wheel');
-    if (wl) wl.dispatchEvent(new w.Event('transitionend'));
-  }, 5);
   root.querySelector('.pet-body [data-act-spin]').click();
   await new Promise(r => setTimeout(r, 500));
-  clearInterval(kicker);
   out.gemSeenAfterWin = w.localStorage.getItem('st.gem_seen');
   console.log(JSON.stringify(out));
 })();
@@ -1001,13 +995,12 @@ w.toast = () => {};
 w._playGemAnimation = (n, opts) => { gemCalls.push({ n, autoPlay: !!(opts && opts.autoPlay) }); return Promise.resolve(); };
 w._reloadPetData = async () => { reloadCalls.push(1); };
 w.eval(fs.readFileSync(jsPath, 'utf8')
-  + '\n;globalThis.__setActKid = (v) => { _actKid = v; };');
+  + '\n;globalThis.__setActKid = (v) => { _actKid = v; };'
+  + '\n;globalThis.__shrinkSpin = () => { ACT_SPIN.accel = 0.01; ACT_SPIN.decel = 0.02;'
+  + ' ACT_SPIN.settle = 0.01; ACT_SPIN.fallbackMs = 100; };');
+w.__shrinkSpin();
 const box = w.document.getElementById('box');
 const out = {};
-const kicker = setInterval(() => {
-  const wl = w.document.querySelector('.act-kid .act-wheel');
-  if (wl) wl.dispatchEvent(new w.Event('transitionend'));
-}, 5);
 (async () => {
   w.__setActKid({ activity: { id: 1, title: '幸运转盘', state: 'running',
     prizes: [{ key: 'p1', label: '10 颗宝石', gems: 10 }],
@@ -1027,7 +1020,6 @@ const kicker = setInterval(() => {
   await new Promise(r => setTimeout(r, 200));
   out.gemCalls = gemCalls;
   out.reloadCalls = reloadCalls.length;
-  clearInterval(kicker);
   console.log(JSON.stringify(out));
 })();
 """
@@ -1088,13 +1080,12 @@ w.api = async (method, path) => {
 w.toast = () => {};
 w._playGemAnimation = (n, opts) => { gemCalls.push({ n, autoPlay: !!(opts && opts.autoPlay) }); return Promise.resolve(); };
 w.eval(fs.readFileSync(jsPath, 'utf8')
-  + '\n;globalThis.__setActKid = (v) => { _actKid = v; };');
+  + '\n;globalThis.__setActKid = (v) => { _actKid = v; };'
+  + '\n;globalThis.__shrinkSpin = () => { ACT_SPIN.accel = 0.01; ACT_SPIN.decel = 0.02;'
+  + ' ACT_SPIN.settle = 0.01; ACT_SPIN.fallbackMs = 100; };');
+w.__shrinkSpin();
 const box = w.document.getElementById('box');
 const out = {};
-const kicker = setInterval(() => {
-  const wl = w.document.querySelector('.act-kid .act-wheel');
-  if (wl) wl.dispatchEvent(new w.Event('transitionend'));
-}, 5);
 const wait = (ms) => new Promise(r => setTimeout(r, ms));
 (async () => {
   w.__setActKid({ activity: { id: 1, title: '幸运转盘', state: 'running',
@@ -1141,7 +1132,6 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
   await wait(200);
   out.gemCallsAfterZeroConfirm = gemCalls.length;
   out.spinCallsTotal = spinCalls.length;
-  clearInterval(kicker);
   console.log(JSON.stringify(out));
 })();
 """
@@ -1206,13 +1196,12 @@ w.api = async (method, path) => {
 w.toast = () => {};
 w._playGemAnimation = (n, opts) => { gemCalls.push({ n, autoPlay: !!(opts && opts.autoPlay) }); return Promise.resolve(); };
 w.eval(fs.readFileSync(jsPath, 'utf8')
-  + '\n;globalThis.__setActKid = (v) => { _actKid = v; };');
+  + '\n;globalThis.__setActKid = (v) => { _actKid = v; };'
+  + '\n;globalThis.__shrinkSpin = () => { ACT_SPIN.accel = 0.01; ACT_SPIN.decel = 0.02;'
+  + ' ACT_SPIN.settle = 0.01; ACT_SPIN.fallbackMs = 100; };');
+w.__shrinkSpin();
 const box = w.document.getElementById('box');
 const out = {};
-const kicker = setInterval(() => {
-  const wl = w.document.querySelector('.act-kid .act-wheel');
-  if (wl) wl.dispatchEvent(new w.Event('transitionend'));
-}, 5);
 const wait = (ms) => new Promise(r => setTimeout(r, ms));
 (async () => {
   w.__setActKid({ activity: { id: 1, title: '幸运转盘', state: 'running',
@@ -1233,7 +1222,6 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
   out.eventAttrElements = w.document.querySelectorAll('[onerror],[onload],[onclick]').length;
   out.pwned = !!w.__pwned;
   out.gemCalls = gemCalls.length;
-  clearInterval(kicker);
   console.log(JSON.stringify(out));
 })();
 """
@@ -1843,3 +1831,66 @@ console.log(JSON.stringify(out));
     assert out["tierSlow"] == "slow", out
     assert out["tierIdle"] == "idle", out
     assert out["tierNaN"] == "idle", out
+
+
+def test_engine_stops_exactly_on_target():
+    """引擎跑完后: transform 严格等于目标角, 装饰 class 全部收干净.
+
+    停点必须写精确的 to (不是插值余数), 而且格式保持 rotate(<数字>deg) 纯旋转
+    —— 现有用例用 /rotate\\((-?[\\d.]+)deg\\)/ 读角度, 格式变了会一起崩。
+    """
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body><div class="pet-body" id="box"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+w.el = (html) => { const t = w.document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
+w.eval(fs.readFileSync(jsPath, 'utf8')
+  + '\n;globalThis.__setActKid = (v) => { _actKid = v; };'
+  + '\n;globalThis.__run = _actRunSpin;'
+  + '\n;globalThis.__shrink = () => { ACT_SPIN.accel = 0.01; ACT_SPIN.decel = 0.02;'
+  + ' ACT_SPIN.settle = 0.01; ACT_SPIN.fallbackMs = 100; };');
+const box = w.document.getElementById('box');
+w.__setActKid({ activity: { id: 1, title: 't', state: 'running',
+  prizes: [{ key: 'p1', label: 'A', gems: 1 }, { key: 'p2', label: 'B', gems: 2 }],
+  remaining_today: 2, remaining_total: 5 } });
+w.renderActivityKid(box);
+const out = {};
+(async () => {
+  // 没缩短时长时, 3.9s 的动画在测试里不可接受 —— 先缩短
+  w.__shrink();
+  const wheel = box.querySelector('.act-wheel');
+  // 跑之前先挂上脏 class, 验证末帧会收干净
+  wheel.classList.add('is-fast', 'is-mid');
+  const ptr = box.querySelector('.act-pointer');
+  if (ptr) ptr.classList.add('is-tick-a');
+  box.querySelector('.act-wheel-wrap').classList.add('is-spinning');
+  await w.__run({ from: 0, to: 1000, seg: 180 });
+  out.transform = wheel.style.transform;
+  out.wheelClasses = wheel.className;
+  out.pointerClasses = ptr ? ptr.className : '';
+  out.wrapClasses = box.querySelector('.act-wheel-wrap').className;
+  // 转盘不在页面上时也要能收尾 (抽奖途中孩子切了页签)
+  box.innerHTML = '';
+  await w.__run({ from: 0, to: 500, seg: 180 });
+  out.survivedMissingWheel = true;
+  console.log(JSON.stringify(out));
+})();
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out["transform"] == "rotate(1000deg)", out
+    assert "is-fast" not in out["wheelClasses"] and "is-mid" not in out["wheelClasses"], out
+    assert "is-tick-a" not in out["pointerClasses"] and "is-tick-b" not in out["pointerClasses"], out
+    assert "is-spinning" not in out["wrapClasses"], out
+    assert out["survivedMissingWheel"] is True, out

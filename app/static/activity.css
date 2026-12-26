@@ -125,7 +125,8 @@
 .act-banner__count { font-size: 13px; color: #8a6a2f; }
 
 .act-wheel-wrap { position: relative; width: min(320px, 82vw); margin: 0 auto; }
-.act-wheel { width: 100%; display: block; transition: transform 3.6s cubic-bezier(0.17, 0.67, 0.12, 1); }
+/* 转动由 activity.js 的 _actRunSpin 逐帧驱动, 不要在这里加 transition —— 两条会打架。 */
+.act-wheel { width: 100%; display: block; }
 /* 圣诞主题: 扇区颜色由 SVG 内联 fill 给出 (CSS 的 fill 会盖掉属性值),
    这里只负责描边、轮毂、指针这些装饰。 */
 .act-sector { stroke: #fffdf8; stroke-width: 1.2; }

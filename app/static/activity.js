@@ -236,6 +236,59 @@ function _actSpeedTier(v) {
   return 'slow';
 }
 
+function _actNowMs() {
+  return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+}
+
+// 驱动一次转动。root / selector 让家长端演示浮层 (.act-overlay .act-wheel) 复用同一个引擎。
+//   - 每帧重新取元素: 抽奖途中孩子可能切页签, 容器早被换掉了; 取不到就只推进时间。
+//   - 末帧写**精确的 to**, 不是插值余数 —— 落点测试与"停在那一格"都靠它。
+//   - 兜底: rAF 在后台标签页会暂停, 弱网也可能卡住, 超时强制收尾; Promise 只 resolve 一次。
+function _actRunSpin(opts) {
+  const o = opts || {};
+  const from = Number(o.from) || 0;
+  const to = Number(o.to) || 0;
+  const seg = Number(o.seg) || 360;
+  const root = o.root || document;
+  const selector = o.selector || '.act-kid .act-wheel';
+  const total = ACT_SPIN.accel + ACT_SPIN.decel + ACT_SPIN.settle;
+  return new Promise(resolve => {
+    let done = false;
+    const t0 = _actNowMs();
+    const finish = () => {
+      if (done) return;
+      done = true;
+      const wheel = root.querySelector(selector);
+      if (wheel) {
+        wheel.style.transform = `rotate(${to}deg)`;
+        wheel.classList.remove('is-fast', 'is-mid');
+        const wrap = wheel.parentElement;
+        if (wrap) {
+          wrap.classList.remove('is-spinning');
+          const ptr = wrap.querySelector('.act-pointer');
+          if (ptr) ptr.classList.remove('is-tick-a', 'is-tick-b');
+        }
+      }
+      resolve();
+    };
+    const frame = () => {
+      if (done) return;
+      const t = Math.max(0, (_actNowMs() - t0) / 1000);
+      const deg = _actSpinAngleAt(t, from, to);
+      const wheel = root.querySelector(selector);
+      if (wheel) {
+        wheel.style.transform = `rotate(${deg.toFixed(2)}deg)`;
+        const wrap = wheel.parentElement;
+        if (wrap) wrap.classList.add('is-spinning');
+      }
+      if (t >= total) { finish(); return; }
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+    setTimeout(finish, total * 1000 + ACT_SPIN.fallbackMs);
+  });
+}
+
 // SVG 极坐标 -> 平面坐标 (viewBox 0 0 200 200, 圆心 100 100)
 // 0 度指向正上方, 顺时针增长。
 function _actPolar(cx, cy, r, deg) {
@@ -1050,11 +1103,7 @@ function renderActivityKid(box) {
   // 重画后把转盘停回上次的位置 —— 否则每抽一次, 转盘就被"复位"成 0 度,
   // 看起来像自己弹回去了。
   const wheel = box.querySelector('.act-wheel');
-  if (wheel && _actWheelTurns) {
-    wheel.style.transition = 'none';
-    wheel.style.transform = `rotate(${_actWheelTurns}deg)`;
-    requestAnimationFrame(() => { wheel.style.transition = ''; });
-  }
+  if (wheel && _actWheelTurns) wheel.style.transform = `rotate(${_actWheelTurns}deg)`;
   const btn = box.querySelector('[data-act-spin]');
   if (btn) btn.addEventListener('click', (ev) => _actSpin(ev.currentTarget));
 }
@@ -1165,20 +1214,13 @@ async function _actSpin(btn) {
   const prize = body.prize || {};
   const index = Number(prize.index) || 0;
   const count = (a.prizes || []).length || 1;
-  // 取当前页面上的活元素 —— 抽奖途中孩子可能切了页签, 之前抓的那个
-  // 容器早被换掉了, 转盘不会转。
-  const wheel = document.querySelector('.act-kid .act-wheel');
-  // 先算角度再更新累计值 —— _actTargetAngle 要拿"上一次的角度"做基准
-  const deg = _actTargetAngle(index, count, _actWheelTurns);
-  _actWheelTurns = deg;
-  if (wheel) {
-    // 重画时把 transition 关掉过, 这里恢复成样式表里的 3.6s
-    wheel.style.transition = '';
-    requestAnimationFrame(() => {
-      wheel.style.transform = `rotate(${deg}deg)`;
-    });
-  }
-  await _actWaitSpin(wheel);
+  // 先算角度再更新累计值 —— _actTargetAngle 要拿"上一次的角度"做基准。
+  // _actWheelTurns 只记**最终停点** to (不记过冲量), 下一次依然至少多转 720°,
+  // "角度只增不减"这条硬规则不破。
+  const from = _actWheelTurns;
+  const to = _actTargetAngle(index, count, from);
+  _actWheelTurns = to;
+  await _actRunSpin({ from, to, seg: 360 / count });
 
   // 转完就刷次数 —— 别等孩子点「收下」才刷, 那之前按钮一直是灰的
   await _actRefreshKid();
@@ -1227,20 +1269,6 @@ function _actNewToken() {
     return window.crypto.randomUUID();
   }
   return 'act-' + Date.now() + '-' + Math.random().toString(16).slice(2);
-}
-
-// 等转盘转完。transitionend 为主, 定时器兜底 (弱网卡住时也要往下走)。
-function _actWaitSpin(wheel) {
-  return new Promise(resolve => {
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      resolve();
-    };
-    if (wheel) wheel.addEventListener('transitionend', finish, { once: true });
-    setTimeout(finish, 4200);
-  });
 }
 
 // 抽完刷新剩余次数与余额 (原地更新, 不重画整页 —— 重画会打断转盘动画)。
