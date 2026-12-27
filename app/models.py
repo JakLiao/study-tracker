@@ -786,6 +786,16 @@ def validate_status(value: str) -> Status:
 
 
 # ====== 学习宝石 / 神秘商人 / 九尾狐灵宠 ======
+class GemLedgerAssignment(BaseModel):
+    id: int
+    subject: str | None = None
+    task_name: str
+    task_kind: str = "subject"
+    project_id: int | None = None
+    project_name: str | None = None
+    due_date: date | None = None
+
+
 class GemLedgerItem(BaseModel):
     id: int
     date: date
@@ -795,6 +805,7 @@ class GemLedgerItem(BaseModel):
     assignment_id: int | None = None
     task_name: str | None = None
     subject: str | None = None
+    assignment: GemLedgerAssignment | None = None
     created_at: datetime
 
 

@@ -1655,7 +1655,8 @@ function renderAssignment(item, withStatus, onChange, focusActualFor) {
     });
     actions.appendChild(b);
     // 宝石奖励: 用宝石图标代替 "A+" 文字, 让"奖励"语义一眼可见。
-    // 每条作业只能奖励一次, 发过的按钮直接锁死, 不给误触重复发放或撤销的机会。
+    // 每条作业只能奖励一次, 发过的按钮直接锁死防误触重复发放;
+    // 需要撤回时到「宝石」页的最近记录里操作。
     const gemBtn = el(
       `<button class="status-btn gem-award${item.a_plus ? ' is-granted' : ''}" ` +
       `${item.a_plus ? 'disabled ' : ''}` +

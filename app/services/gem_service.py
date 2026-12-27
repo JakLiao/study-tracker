@@ -81,9 +81,11 @@ def earned_on(conn, family_id: int, child_id: int, day: date) -> int:
 def _ledger_rows(conn, family_id: int, child_id: int) -> list[dict[str, Any]]:
     rows = conn.execute(
         "SELECT g.id, g.gem_date, g.gems, g.reason, g.note, g.assignment_id, "
-        "       a.task_name, a.subject, g.created_at "
+        "       a.task_name, a.subject, a.task_kind, a.project_id, a.due_date, "
+        "       p.name AS project_name, g.created_at "
         "FROM kid_gem_ledger g "
         "LEFT JOIN assignments a ON a.id = g.assignment_id "
+        "LEFT JOIN projects p ON p.id = a.project_id "
         "WHERE g.family_id = %s AND g.child_id = %s "
         "ORDER BY g.gem_date DESC, g.id DESC LIMIT %s",
         (family_id, child_id, LEDGER_LIMIT),
@@ -98,10 +100,26 @@ def _ledger_rows(conn, family_id: int, child_id: int) -> list[dict[str, Any]]:
             "assignment_id": r["assignment_id"],
             "task_name": r.get("task_name"),
             "subject": r.get("subject"),
+            "assignment": _ledger_assignment(r),
             "created_at": r["created_at"],
         }
         for r in rows
     ]
+
+
+def _ledger_assignment(r: dict[str, Any]) -> dict[str, Any] | None:
+    """账本关联的作业项快照; 非作业来源 (手动发放/商店/活动) 为 None."""
+    if r.get("assignment_id") is None or r.get("task_name") is None:
+        return None
+    return {
+        "id": int(r["assignment_id"]),
+        "subject": r.get("subject"),
+        "task_name": r["task_name"],
+        "task_kind": r.get("task_kind") or "subject",
+        "project_id": r.get("project_id"),
+        "project_name": r.get("project_name"),
+        "due_date": r.get("due_date"),
+    }
 
 
 def _audit_rows(conn, family_id: int, child_id: int) -> list[dict[str, Any]]:

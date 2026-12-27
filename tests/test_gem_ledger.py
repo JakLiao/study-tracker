@@ -58,6 +58,38 @@ def test_a_plus_awards_one_gem_and_is_idempotent(app_client):
     assert body["ledger"][0]["reason"] == "earn_a_plus"
     assert body["ledger"][0]["task_name"] == "抄写生字"
     assert body["ledger"][0]["subject"] == "语文"
+    assert body["ledger"][0]["assignment"] == {
+        "id": aid,
+        "subject": "语文",
+        "task_name": "抄写生字",
+        "task_kind": "subject",
+        "project_id": None,
+        "project_name": None,
+        "due_date": _today().isoformat(),
+    }
+
+
+def test_revoke_a_plus_gem_from_ledger_and_re_award(app_client):
+    aid = _add(app_client, task_name="完成描写本P29-30", status="done")
+    app_client.post("/api/kid/gems/a-plus", json={"assignment_id": aid})
+    row = _gems(app_client)["ledger"][0]
+
+    r = app_client.delete(f"/api/kid/gems/a-plus/{row['assignment_id']}")
+    assert r.status_code == 200, r.text
+    assert r.json()["balance"] == 0
+    assert _gems(app_client)["ledger"] == []
+
+    # 作业本身保持完成, A+ 标记回落, 允许重新奖励
+    board = app_client.get("/api/board/today").json()
+    items = [i for g in board["by_subject"].values() for i in g]
+    items += [i for g in board["by_kind"].values() for i in g]
+    item = next(i for i in items if i["id"] == aid)
+    assert item["status"] == "done"
+    assert item["a_plus"] is False
+
+    r = app_client.post("/api/kid/gems/a-plus", json={"assignment_id": aid})
+    assert r.status_code == 200, r.text
+    assert r.json()["granted"] is True
 
 
 def test_a_plus_requires_done(app_client):
@@ -98,6 +130,7 @@ def test_manual_bonus_is_idempotent_by_client_token(app_client):
     assert body["balance"] == 3
     assert len(body["ledger"]) == 1
     assert body["ledger"][0]["note"] == "课堂作业优秀 · 主动复习"
+    assert body["ledger"][0]["assignment"] is None
 
 
 def test_manual_bonus_supports_piano_and_outdoor(app_client):

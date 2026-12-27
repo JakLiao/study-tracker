@@ -538,7 +538,7 @@ async function awardGem(item, btn) {
     lead: '确认给这条作业奖励 1 颗宝石？',
     target: item.task_name,
     subject: item.subject || '',
-    note: '每条作业只能奖励一次，发放后不可撤回。',
+    note: '每条作业只能奖励一次，可在「宝石」页「最近记录」中撤销。',
     okText: '确认奖励',
   });
   if (!ok) return;
@@ -691,6 +691,9 @@ function _bindGemsManage(root) {
   root.querySelectorAll('[data-revoke]').forEach(btn => {
     btn.addEventListener('click', () => _revokeGem(btn.dataset.revoke, btn));
   });
+  root.querySelectorAll('[data-revoke-plus]').forEach(btn => {
+    btn.addEventListener('click', () => _revokePlusGem(btn.dataset.revokePlus, btn));
+  });
 }
 
 const GEM_ACTION_LABELS = {
@@ -722,18 +725,40 @@ function _auditRowHtml(row) {
     </div>`;
 }
 
+const GEM_TASK_KIND_LABELS = { training: '培训', habit: '习惯' };
+
+function _gemRowTagHtml(row) {
+  const linked = row.assignment || null;
+  const subject = (linked && linked.subject) || row.subject;
+  if (subject) {
+    return `<span class="subject-tag ${escapeAttr(subject)}">${escapeAttr(subject)}</span>`;
+  }
+  const kind = linked && linked.task_kind;
+  if (kind && kind !== 'subject') {
+    const label = linked.project_name || GEM_TASK_KIND_LABELS[kind] || '';
+    if (label) {
+      return `<span class="subject-tag ${escapeAttr(kind)}" title="${escapeAttr(label)}">${escapeAttr(label)}</span>`;
+    }
+  }
+  return '';
+}
+
 function _gemRowHtml(row) {
+  const linked = row.assignment || null;
+  const taskName = (linked && linked.task_name) || row.task_name;
   let label = row.note || row.reason;
-  if (row.reason === 'earn_a_plus') label = `A+ · ${row.task_name || '作业'}`;
-  const subject = row.subject
-    ? `<span class="subject-tag ${escapeAttr(row.subject)}">${escapeAttr(row.subject)}</span>` : '';
-  const revoke = row.reason === 'bonus_manual'
-    ? `<button type="button" class="gem-revoke" data-revoke="${row.id}">撤销</button>` : '';
+  if (row.reason === 'earn_a_plus') label = `A+ · ${taskName || '作业'}`;
+  let revoke = '';
+  if (row.reason === 'bonus_manual') {
+    revoke = `<button type="button" class="gem-revoke" data-revoke="${row.id}">撤销</button>`;
+  } else if (row.reason === 'earn_a_plus' && row.assignment_id) {
+    revoke = `<button type="button" class="gem-revoke" data-revoke-plus="${row.assignment_id}">撤销</button>`;
+  }
   const cls = row.gems > 0 ? 'is-plus' : 'is-spend';
   return `
     <div class="gem-row ${cls}">
       <span class="gem-row__date">${String(row.date).slice(5)}</span>
-      <span class="gem-row__label">${subject}${escapeAttr(label)}</span>
+      <span class="gem-row__label">${_gemRowTagHtml(row)}${escapeAttr(label)}</span>
       <strong>${row.gems > 0 ? '+' : ''}${row.gems}</strong>
       ${revoke}
     </div>`;
@@ -790,6 +815,29 @@ async function _revokeGem(ledgerId, btn) {
   if (btn) btn.disabled = true;
   try {
     await api('DELETE', `/kid/gems/bonus/${ledgerId}`);
+    toast('已撤销');
+    await loadGemsPage();
+  } catch (e) {
+    if (btn) btn.disabled = false;
+    toast(e.message);
+  }
+}
+
+async function _revokePlusGem(assignmentId, btn) {
+  const row = ((_gemData && _gemData.ledger) || [])
+    .find(r => String(r.assignment_id) === String(assignmentId));
+  const name = (row && ((row.assignment && row.assignment.task_name) || row.task_name)) || '这条作业';
+  const ok = await confirmDialog({
+    title: '撤销作业宝石',
+    lead: `确认收回「${name}」的 1 颗宝石？`,
+    note: '作业仍保持已完成，之后可以在看板重新奖励。',
+    okText: '撤销',
+    danger: true,
+  });
+  if (!ok) return;
+  if (btn) btn.disabled = true;
+  try {
+    await api('DELETE', `/kid/gems/a-plus/${assignmentId}`);
     toast('已撤销');
     await loadGemsPage();
   } catch (e) {
