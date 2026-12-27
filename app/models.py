@@ -794,6 +794,7 @@ class GemLedgerItem(BaseModel):
     note: str | None = None
     assignment_id: int | None = None
     task_name: str | None = None
+    subject: str | None = None
     created_at: datetime
 
 

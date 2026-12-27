@@ -725,13 +725,15 @@ function _auditRowHtml(row) {
 function _gemRowHtml(row) {
   let label = row.note || row.reason;
   if (row.reason === 'earn_a_plus') label = `A+ · ${row.task_name || '作业'}`;
+  const subject = row.subject
+    ? `<span class="subject-tag ${escapeAttr(row.subject)}">${escapeAttr(row.subject)}</span>` : '';
   const revoke = row.reason === 'bonus_manual'
     ? `<button type="button" class="gem-revoke" data-revoke="${row.id}">撤销</button>` : '';
   const cls = row.gems > 0 ? 'is-plus' : 'is-spend';
   return `
     <div class="gem-row ${cls}">
       <span class="gem-row__date">${String(row.date).slice(5)}</span>
-      <span class="gem-row__label">${escapeAttr(label)}</span>
+      <span class="gem-row__label">${subject}${escapeAttr(label)}</span>
       <strong>${row.gems > 0 ? '+' : ''}${row.gems}</strong>
       ${revoke}
     </div>`;

@@ -57,6 +57,7 @@ def test_a_plus_awards_one_gem_and_is_idempotent(app_client):
     assert len(body["ledger"]) == 1
     assert body["ledger"][0]["reason"] == "earn_a_plus"
     assert body["ledger"][0]["task_name"] == "抄写生字"
+    assert body["ledger"][0]["subject"] == "语文"
 
 
 def test_a_plus_requires_done(app_client):

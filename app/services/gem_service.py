@@ -81,7 +81,7 @@ def earned_on(conn, family_id: int, child_id: int, day: date) -> int:
 def _ledger_rows(conn, family_id: int, child_id: int) -> list[dict[str, Any]]:
     rows = conn.execute(
         "SELECT g.id, g.gem_date, g.gems, g.reason, g.note, g.assignment_id, "
-        "       a.task_name, g.created_at "
+        "       a.task_name, a.subject, g.created_at "
         "FROM kid_gem_ledger g "
         "LEFT JOIN assignments a ON a.id = g.assignment_id "
         "WHERE g.family_id = %s AND g.child_id = %s "
@@ -97,6 +97,7 @@ def _ledger_rows(conn, family_id: int, child_id: int) -> list[dict[str, Any]]:
             "note": r.get("note"),
             "assignment_id": r["assignment_id"],
             "task_name": r.get("task_name"),
+            "subject": r.get("subject"),
             "created_at": r["created_at"],
         }
         for r in rows

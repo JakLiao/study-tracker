@@ -324,7 +324,7 @@
 }
 .gem-row:last-child { border-bottom: 0; }
 .gem-row__date { color: #8a7964; }
-.gem-row__label { color: #3a2c1d; }
+.gem-row__label { color: #3a2c1d; display: flex; align-items: center; gap: 6px; min-width: 0; }
 .gem-row strong { color: #2f7a3a; }
 .gem-row.is-spend strong { color: #a33; }
 .gem-revoke { padding: 4px 7px; font-size: 12px; }
