@@ -510,10 +510,16 @@ function _playGemAnimation(delta, opts) {
   });
 }
 
+// 个别进化阶段有专属动画, 键为「进化前尾数-进化后尾数」; 其余仍播通用进食动画。
+const EVOLVE_CLIPS = {
+  '2-3': '国风仙侠灵狐_2尾_3尾.mp4',
+};
+
 // 喂养成功的进食动画: 每次喂养都播; 长出新尾巴时, 文案直接换成进阶庆祝,
 // 不再额外叠一个空占位弹层。
 function _playFeedClip(p, prevTails) {
   const grew = p.tails > prevTails;
+  const evolveClip = grew ? EVOLVE_CLIPS[`${prevTails}-${p.tails}`] : '';
   const caption = grew
     ? `<p class="clip-eyebrow">${p.maxed ? '终极化形' : '灵狐进阶'}</p>
        <h3>${p.maxed ? '九尾圆满' : `新生第 ${p.tails} 尾`}</h3>
@@ -522,9 +528,11 @@ function _playFeedClip(p, prevTails) {
        <h3>能量石已化作灵韵</h3>
        <p class="muted">再以能量石滋养，灵狐会慢慢长出新的尾巴</p>`;
   return _playClipModal({
-    src: `${PET_ASSET}/pets/fox/feed_gem.mp4`,
+    src: `${PET_ASSET}/pets/fox/${evolveClip || 'feed_gem.mp4'}`,
     captionHtml: caption,
-    fallbackHtml: `<img src="${PET_ASSET}/items/energy_stone.webp" alt="能量石">`,
+    fallbackHtml: evolveClip
+      ? `<img src="${PET_ASSET}/pets/fox/fox_tail_${String(p.tails).padStart(2, '0')}.webp" alt="${p.tails} 尾灵狐">`
+      : `<img src="${PET_ASSET}/items/energy_stone.webp" alt="能量石">`,
     autoPlay: true,
   });
 }
