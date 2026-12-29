@@ -411,6 +411,8 @@ function applyEyecare(on) {
 // "本月", 名字里带 weekly 已与内容不符。
 const TABS = ['board', 'entry', 'list', 'week', 'review', 'settings', 'pet', 'gems', 'atlas'];
 const DEFAULT_TAB = 'board';
+// 宝石页子页签 (地址可分享): #/gems/grant | #/gems/activity | #/gems/audit
+const GEMS_SUBS = ['grant', 'activity', 'audit'];
 // 当前所在的 Tab。角色切换后要按它重画, 所以得记着。
 let _activeTab = DEFAULT_TAB;
 
@@ -432,7 +434,30 @@ let _lastRoutedTab = null;
 
 function tabFromHash() {
   const raw = String(location.hash || '').replace(/^#\/?/, '').trim();
-  return TABS.includes(raw) ? raw : DEFAULT_TAB;
+  const base = raw.split('/')[0];
+  return TABS.includes(base) ? base : DEFAULT_TAB;
+}
+
+// 当前 hash 里的宝石子页签; 不在宝石页 / 没写子页签时返回 ''。
+function gemsSubFromHash() {
+  const raw = String(location.hash || '').replace(/^#\/?/, '').trim();
+  const parts = raw.split('/');
+  if (parts[0] !== 'gems') return '';
+  const sub = parts[1] || '';
+  return GEMS_SUBS.includes(sub) ? sub : '';
+}
+
+// 宝石页切子页签时写地址栏, 方便复制链接直接打开对应页签。
+// 用 pushState 而不是改 location.hash: 不触发 hashchange 重载整页。
+function setGemsHash(sub) {
+  const safe = GEMS_SUBS.includes(sub) ? sub : 'grant';
+  const hash = '#/gems/' + safe;
+  if (location.hash === hash) return;
+  try {
+    history.pushState({ tab: 'gems', sub: safe }, '', hash);
+  } catch (e) { /* 老浏览器没有 pushState 就算了 */ }
+  _lastRoutedHash = location.hash || '';
+  _lastRoutedTab = 'gems';
 }
 
 // 两个页面各有一个「月历 | 周计划」切换器 (日历页 id=btn-week-plan,
@@ -463,13 +488,18 @@ function switchTab(name, opts) {
   // 浏览器前进/后退触发的调用不再写回 hash, 否则会把历史记录钉死,
   // 用户按返回键看似回到上一页, 实际又被我们推回同一个 tab。
   const syncUrl = updateUrl && !_syncingHash;
+  // 宝石页地址带上子页签; 直接打开 #/gems 时补全成 #/gems/grant
+  const gemsSub = tab === 'gems' ? (gemsSubFromHash() || 'grant') : '';
+  const targetHash = tab === 'gems' ? `#/gems/${gemsSub}` : `#/${tab}`;
   if (syncUrl && tabFromHash() !== tab) {
     _syncingHash = true;
     try {
-      history.pushState({ tab }, '', '#/' + tab);
+      history.pushState({ tab }, '', targetHash);
     } finally {
       _syncingHash = false;
     }
+  } else if (syncUrl && tab === 'gems' && location.hash !== targetHash) {
+    try { history.replaceState({ tab }, '', targetHash); } catch (e) { /* 忽略 */ }
   }
 
   // 记住这次路由落在哪 —— applyHashRoute 用它判断"是不是同一次导航的

@@ -907,7 +907,7 @@ function renderActivityAdmin(root, opts) {
   if (!collapsed && target.mode === 'new') _actPrefill = null;
   root.innerHTML = `
     <div class="act-admin">
-      <h3>活动发放</h3>
+      <h3>活动管理</h3>
       <p class="muted">配置一个转盘活动，发布后孩子端灵宠页顶部会出现横幅。</p>
       ${live
         ? _actLiveCardHtml(live)

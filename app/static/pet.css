@@ -319,14 +319,17 @@
 .gem-ledger { padding: 14px; border-radius: 16px; background: #fffdf7; border: 1px solid #efe3cc; }
 .gem-ledger h3 { margin: 0 0 8px; font-size: 16px; }
 .gem-row {
-  display: grid; grid-template-columns: 52px 1fr auto auto; gap: 8px; align-items: center;
+  display: grid; grid-template-columns: 52px auto 1fr auto; gap: 8px; align-items: center;
   padding: 8px 0; border-bottom: 1px dashed #efe3cc; font-size: 13px;
 }
 .gem-row:last-child { border-bottom: 0; }
 .gem-row__date { color: #8a7964; }
 .gem-row__label { color: #3a2c1d; display: flex; align-items: center; gap: 6px; min-width: 0; }
-.gem-row strong { color: #2f7a3a; }
-.gem-row.is-spend strong { color: #a33; }
+.gem-row__qty { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gem-row__qty.is-one { color: #2f7a3a; }
+.gem-row__qty.is-two { color: #c7741a; }
+.gem-row__qty.is-many { color: #c0392b; }
+.gem-row__qty.is-spend { color: #a33; }
 .gem-revoke { padding: 4px 7px; font-size: 12px; }
 /* 宝石奖励按钮: 已完成作业的奖励入口, 用宝石图标代替 "A+" 文字。
    发过一次后锁成"已奖励", 不再可点 —— 每条作业只能奖励一次。 */
@@ -401,12 +404,11 @@
 }
 .gem-audit-summary { margin: 0; font-size: 12px; }
 .gem-audit-row {
-  display: grid; grid-template-columns: 92px 1fr auto; gap: 8px; align-items: center;
+  display: grid; grid-template-columns: 92px auto 1fr; gap: 8px; align-items: center;
   padding: 8px 0; border-bottom: 1px dashed #efe3cc; font-size: 13px;
 }
 .gem-audit-row:last-child { border-bottom: 0; }
 .gem-audit-row__date { color: #8a7964; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.gem-audit-row strong { color: #2f7a3a; font-variant-numeric: tabular-nums; }
 /* 宝石页场景卡（节日提醒 / 当前活动） */
 .gem-scene { display: flex; flex-direction: column; gap: 8px; }
 .gem-scene__card {
@@ -476,9 +478,9 @@
 }
 .gem-present__list { display: flex; flex-direction: column; }
 .gem-present__list .gem-audit-row {
-  grid-template-columns: 108px 1fr auto; font-size: 16px; padding: 12px 0;
+  grid-template-columns: 108px auto 1fr; font-size: 16px; padding: 12px 0;
 }
-.gem-present__list .gem-audit-row strong { font-size: 18px; }
+.gem-present__list .gem-row__qty { font-size: 18px; }
 .gem-present__note { margin: 0; font-size: 12px; text-align: center; }
 /* 窄屏: 宝石表单的输入框与事由下拉统一 44px 触控目标 / 16px 字号 */
 @media (max-width: 767px), (max-height: 500px) {

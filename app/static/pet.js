@@ -560,9 +560,30 @@ async function awardGem(item, btn) {
 }
 
 /* ====== 家长端「宝石」页 ====== */
+// 宝石子页签与地址对应: #/gems/grant | #/gems/activity | #/gems/audit
+const GEM_TAB_SUB = { manage: 'grant', activity: 'activity', audit: 'audit' };
+const GEM_SUB_TAB = { grant: 'manage', activity: 'activity', audit: 'audit' };
+
+function _gemTabFromHash() {
+  const raw = String(location.hash || '').replace(/^#\/?/, '').trim();
+  const parts = raw.split('/');
+  if (parts[0] !== 'gems') return '';
+  return GEM_SUB_TAB[parts[1] || ''] || '';
+}
+
+// 切页签时同步地址栏, 复制链接给别人可直接打开对应页签
+function _syncGemHash(tab) {
+  const sub = GEM_TAB_SUB[tab] || 'grant';
+  if (location.hash === `#/gems/${sub}`) return;
+  if (typeof setGemsHash === 'function') {
+    setGemsHash(sub);
+    return;
+  }
+  try { history.pushState({ tab: 'gems', sub }, '', `#/gems/${sub}`); } catch (e) { /* 忽略 */ }
+}
 let _gemToken = null;
 let _gemData = null;
-let _gemTab = 'manage';   // manage = 发宝石, activity = 活动发放, audit = 发放审计
+let _gemTab = 'manage';   // manage = 宝石发放, activity = 活动管理, audit = 操作审计
 let _gemRecentExpanded = false;   // 最近发放是否展开全部
 let _gemAuditPresenting = false;  // 家长端内「出示给孩子看」只读全屏
 const GEM_AUDIT_SUBJECTS = [['语文', '语文'], ['数学', '数学'], ['英语', '英语']];
@@ -589,6 +610,11 @@ async function loadGemsPage() {
   if (!root) return;
   root.innerHTML = '<p class="muted">正在数宝石…</p>';
   try {
+    // 直接打开 / 从分享链接进入 #/gems/<sub> 时按地址落到对应页签
+    const rawHash = String(location.hash || '').replace(/^#\/?/, '').trim();
+    if (rawHash === 'gems' || rawHash.startsWith('gems/')) {
+      _gemTab = _gemTabFromHash() || 'manage';
+    }
     _gemData = await api('GET', '/kid/gems');
     // 活动列表要一直拉: 宝石页顶部的「当前活动卡 / 节日提醒卡」和页签红点都靠它。
     if (typeof loadActivityAdmin === 'function') {
@@ -669,11 +695,11 @@ function renderGemsPage(root) {
       ${_gemSceneHtml(reminder, live)}
       <div class="gem-tabs" role="tablist">
         <button type="button" role="tab" class="gem-tab${_gemTab === 'manage' ? ' is-active' : ''}"
-                data-gem-tab="manage" aria-selected="${_gemTab === 'manage'}">发宝石</button>
+                data-gem-tab="manage" aria-selected="${_gemTab === 'manage'}">宝石发放</button>
         <button type="button" role="tab" class="gem-tab${_gemTab === 'activity' ? ' is-active' : ''}"
-                data-gem-tab="activity" aria-selected="${_gemTab === 'activity'}">活动发放${reminder ? '<span class="gem-tab__dot" aria-label="有节日活动提醒"></span>' : ''}</button>
+                data-gem-tab="activity" aria-selected="${_gemTab === 'activity'}">活动管理${reminder ? '<span class="gem-tab__dot" aria-label="有节日活动提醒"></span>' : ''}</button>
         <button type="button" role="tab" class="gem-tab${_gemTab === 'audit' ? ' is-active' : ''}"
-                data-gem-tab="audit" aria-selected="${_gemTab === 'audit'}">发放审计</button>
+                data-gem-tab="audit" aria-selected="${_gemTab === 'audit'}">操作审计</button>
       </div>
       <div class="gem-tab-body"></div>
       ${_gemAuditPresenting ? _gemAuditPresentHtml() : ''}
@@ -697,6 +723,7 @@ function renderGemsPage(root) {
   root.querySelectorAll('[data-festival-template]').forEach(btn => {
     btn.addEventListener('click', () => {
       _gemTab = 'activity';
+      _syncGemHash('activity');
       if (typeof _actOpenTemplate === 'function') _actOpenTemplate(btn.dataset.festivalTemplate);
       renderGemsPage(root);
     });
@@ -704,6 +731,7 @@ function renderGemsPage(root) {
   root.querySelectorAll('[data-gem-go-activity]').forEach(btn => {
     btn.addEventListener('click', () => {
       _gemTab = 'activity';
+      _syncGemHash('activity');
       renderGemsPage(root);
     });
   });
@@ -713,6 +741,7 @@ function renderGemsPage(root) {
     btn.addEventListener('click', async () => {
       if (_gemTab === btn.dataset.gemTab) return;
       _gemTab = btn.dataset.gemTab;
+      _syncGemHash(_gemTab);
       _gemAuditPresenting = false;
       // 切到活动页签时刷新一次活动列表, 拿到最新的抽奖次数与状态
       if (_gemTab === 'activity' && typeof loadActivityAdmin === 'function') {
@@ -1028,7 +1057,7 @@ function _gemAuditHtml(data) {
     <div class="gem-grant-audit">
       <header class="gem-grant-audit__head">
         <div class="gem-grant-audit__title">
-          <h3>发放记录审计 <span class="gem-private-tag">仅家长可见</span></h3>
+          <h3>操作审计 <span class="gem-private-tag">仅家长可见</span></h3>
           <p class="muted">只统计发放给孩子的宝石（家长发放与 A+ 奖励），可按日期、事由、科目筛选。</p>
         </div>
         <div class="gem-audit-actions">
@@ -1076,8 +1105,8 @@ function _gemAuditRowHtml(row) {
   return `
     <div class="gem-audit-row">
       <span class="gem-audit-row__date">${escapeAttr(String(row.date))}</span>
+      <span class="gem-row__qty ${_gemQtyTier(row.gems)}">+${row.gems}</span>
       <span class="gem-row__label">${_gemRowTagHtml(row)}${escapeAttr(label)}</span>
-      <strong>+${row.gems}</strong>
     </div>`;
 }
 
@@ -1170,6 +1199,15 @@ function _gemRowTagHtml(row) {
   return '';
 }
 
+// 数量分档颜色: 1 颗绿 / 2 颗橙 / 3 颗及以上红
+function _gemQtyTier(gems) {
+  const n = Number(gems) || 0;
+  if (n <= 0) return 'is-spend';
+  if (n === 1) return 'is-one';
+  if (n === 2) return 'is-two';
+  return 'is-many';
+}
+
 function _gemRowHtml(row) {
   const linked = row.assignment || null;
   const taskName = (linked && linked.task_name) || row.task_name;
@@ -1185,8 +1223,8 @@ function _gemRowHtml(row) {
   return `
     <div class="gem-row ${cls}">
       <span class="gem-row__date">${String(row.date).slice(5)}</span>
+      <span class="gem-row__qty ${_gemQtyTier(row.gems)}">${row.gems > 0 ? '+' : ''}${row.gems}</span>
       <span class="gem-row__label">${_gemRowTagHtml(row)}${escapeAttr(label)}</span>
-      <strong>${row.gems > 0 ? '+' : ''}${row.gems}</strong>
       ${revoke}
     </div>`;
 }

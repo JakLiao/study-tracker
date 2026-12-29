@@ -31,7 +31,7 @@ const CATS = [
 ];
 const LEDGER = [];
 for (let i = 0; i < 8; i++) {
-  LEDGER.push({ id: i + 1, date: '2026-12-2' + (i % 9), gems: 1, reason: 'bonus_manual',
+  LEDGER.push({ id: i + 1, date: '2026-12-2' + (i % 9), gems: (i % 3) + 1, reason: 'bonus_manual',
     note: '练琴', assignment_id: null, task_name: null, subject: null, assignment: null,
     created_at: '2026-12-29T02:00:00Z' });
 }
@@ -117,6 +117,8 @@ const text = (sel) => { const n = doc.querySelector(sel); return n ? n.textConte
   out.sceneText = text('.gem-scene__card--festival');
   out.weekText = text('.gem-balance');
   out.recentRows = doc.querySelectorAll('.gem-ledger .gem-row').length;
+  out.firstRowOrder = [...doc.querySelector('.gem-ledger .gem-row').children].map(c => c.textContent.trim());
+  out.qtyTiers = [...doc.querySelectorAll('.gem-ledger .gem-row__qty')].slice(0, 3).map(e => e.className);
   out.hasOldAuditInManage = !!doc.querySelector('.gem-tab-body .gem-audit');
   const more = doc.querySelector('[data-gem-recent-more]');
   out.hasMore = !!more;
@@ -153,6 +155,7 @@ const text = (sel) => { const n = doc.querySelector(sel); return n ? n.textConte
   doc.querySelector('[data-gem-tab="audit"]').click();
   await wait(200);
   out.auditSummary = text('.gem-audit-summary');
+  out.auditFirstRowOrder = [...doc.querySelector('.gem-audit-row').children].map(c => c.textContent.trim());
   out.breakdown = text('.gem-audit-breakdown');
   out.flowText = text('.gem-audit-flow');
   out.privateTag = text('.gem-private-tag');
@@ -166,6 +169,21 @@ const text = (sel) => { const n = doc.querySelector(sel); return n ? n.textConte
   out.presentRevoke = doc.querySelectorAll('.gem-present .gem-revoke').length;
   doc.querySelector('[data-gem-present-close]').click();
   out.presentClosed = !doc.querySelector('.gem-present');
+  out.hashAfterAuditClick = w.location.hash;
+
+  // 分享链接直接打开: #/gems/audit 与 #/gems/activity 应落到对应页签
+  w.history.replaceState(null, '', '#/gems/audit');
+  await w.loadGemsPage();
+  await wait(150);
+  out.deepLinkAuditTab = doc.querySelector('.gem-tab.is-active')?.textContent.trim() || '';
+  w.history.replaceState(null, '', '#/gems/activity');
+  await w.loadGemsPage();
+  await wait(150);
+  out.deepLinkActivityTab = doc.querySelector('.gem-tab.is-active')?.textContent.trim() || '';
+  w.history.replaceState(null, '', '#/gems/grant');
+  await w.loadGemsPage();
+  await wait(150);
+  out.deepLinkGrantTab = doc.querySelector('.gem-tab.is-active')?.textContent.trim() || '';
 
   console.log(JSON.stringify(out));
   process.exit(0);
@@ -208,13 +226,23 @@ def test_festival_reminder_window(ia_live):
 
 @pytest.mark.skipif(not jsdom_available, reason="需要 node 与 jsdom")
 def test_p0_ia_tabs_recent_and_week(ia_live):
-    assert ia_live["tabs"][0] == "发宝石"
-    assert ia_live["tabs"][1].startswith("活动发放")
-    assert ia_live["tabs"][2] == "发放审计"
+    assert ia_live["tabs"][0] == "宝石发放"
+    assert ia_live["tabs"][1].startswith("活动管理")
+    assert ia_live["tabs"][2] == "操作审计"
+    assert ia_live["hashAfterAuditClick"] == "#/gems/audit"
+    assert ia_live["deepLinkAuditTab"] == "操作审计"
+    assert ia_live["deepLinkActivityTab"] == "活动管理"
+    assert ia_live["deepLinkGrantTab"] == "宝石发放"
     assert ia_live["hasDot"] is True
     assert "元旦" in ia_live["sceneText"]
     assert "本周 +8" in ia_live["weekText"]
     assert ia_live["recentRows"] == 6
+    # 数量紧跟日期之后, 1/2/3+ 用不同颜色档位
+    assert ia_live["firstRowOrder"][1] == "+1"
+    assert ia_live["firstRowOrder"][2] == "练琴"
+    assert "is-one" in ia_live["qtyTiers"][0]
+    assert "is-two" in ia_live["qtyTiers"][1]
+    assert "is-many" in ia_live["qtyTiers"][2]
     assert ia_live["hasMore"] is True
     assert ia_live["recentRowsExpanded"] == 8
     assert ia_live["hasOldAuditInManage"] is False
@@ -243,6 +271,7 @@ def test_p1_form_collapses_and_live_suppresses_reminder(ia_live):
 @pytest.mark.skipif(not jsdom_available, reason="需要 node 与 jsdom")
 def test_p2_audit_breakdown_export_print_present(ia_live):
     assert "共 2 笔" in ia_live["auditSummary"]
+    assert ia_live["auditFirstRowOrder"][1] == "+1"
     assert "按日期" in ia_live["breakdown"]
     assert "12-29 1 笔 / 1 颗" in ia_live["breakdown"]
     assert "数学" in ia_live["breakdown"]

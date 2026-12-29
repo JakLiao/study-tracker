@@ -29,7 +29,7 @@ def test_gems_page_has_audit_tab_source():
         if not line.strip().startswith("//")
     )
     assert "data-gem-tab=\"audit\"" in src
-    assert "发放审计" in src
+    assert "操作审计" in src
     assert "/kid/gems/grants" in src
     assert "<select" not in src
 
@@ -88,6 +88,7 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
   const tabLabel = tab ? tab.textContent.trim() : '';
   tab.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   await wait(250);
+  const hashAfterAudit = w.location.hash;
 
   const form = doc.getElementById('gem-audit-form');
   const defaultFrom = form.querySelector('[name="date_from"]').value;
@@ -119,7 +120,7 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
 
   console.log(JSON.stringify({
     tabLabel, hasForm: !!form, rowsAfterOpen, summary, urls,
-    defaultFrom, defaultTo, dateAfterReset,
+    defaultFrom, defaultTo, dateAfterReset, hashAfterAudit,
   }));
   process.exit(0);
 })();
@@ -149,7 +150,8 @@ def audit_live() -> dict:
 
 @pytest.mark.skipif(not jsdom_available, reason="需要 node 与 jsdom")
 def test_audit_tab_renders_rows_and_summary(audit_live):
-    assert audit_live["tabLabel"] == "发放审计"
+    assert audit_live["tabLabel"] == "操作审计"
+    assert audit_live["hashAfterAudit"] == "#/gems/audit"
     assert audit_live["hasForm"] is True
     assert len(audit_live["rowsAfterOpen"]) == 2
     assert "2026-12-29" in audit_live["rowsAfterOpen"][0]
