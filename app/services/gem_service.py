@@ -1,13 +1,15 @@
 """学习宝石账本 (与星星账本完全独立)."""
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+from .. import config
 from ..db import get_conn
 from ..errors import (
     AssignmentNotFoundError,
     AssignmentNotDoneError,
+    FieldOutOfRangeError,
     GemEntryNotRevocableError,
 )
 from . import settings_service
@@ -17,6 +19,10 @@ from .kid_service import _scope, _write_conn, local_today
 FALLBACK_CATEGORY_LABEL = "其他"
 LEDGER_LIMIT = 30
 AUDIT_LIMIT = 50
+GRANT_AUDIT_LIMIT = 500
+# 发放审计只统计"发给孩子"的记录, 商店消费/活动抽奖不算发放。
+GRANT_REASONS = ("bonus_manual", "earn_a_plus")
+A_PLUS_AUDIT_CATEGORY = "earn_a_plus"
 
 
 def _category_label(category: str) -> str:
@@ -78,6 +84,34 @@ def earned_on(conn, family_id: int, child_id: int, day: date) -> int:
     return int(row["s"] or 0)
 
 
+def earned_between(
+    conn, family_id: int, child_id: int, start: date, end: date
+) -> int:
+    """区间内所有正数账本行之和 (与 today_earned 同口径, 不冲减消费)."""
+    row = conn.execute(
+        "SELECT COALESCE(SUM(gems), 0) AS s FROM kid_gem_ledger "
+        "WHERE family_id = %s AND child_id = %s AND gems > 0 "
+        "AND gem_date BETWEEN %s AND %s",
+        (family_id, child_id, start, end),
+    ).fetchone()
+    return int(row["s"] or 0)
+
+
+def _ledger_item(r: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": int(r["id"]),
+        "date": r["gem_date"],
+        "gems": int(r["gems"]),
+        "reason": r["reason"],
+        "note": r.get("note"),
+        "assignment_id": r["assignment_id"],
+        "task_name": r.get("task_name"),
+        "subject": r.get("subject"),
+        "assignment": _ledger_assignment(r),
+        "created_at": r["created_at"],
+    }
+
+
 def _ledger_rows(conn, family_id: int, child_id: int) -> list[dict[str, Any]]:
     rows = conn.execute(
         "SELECT g.id, g.gem_date, g.gems, g.reason, g.note, g.assignment_id, "
@@ -90,21 +124,7 @@ def _ledger_rows(conn, family_id: int, child_id: int) -> list[dict[str, Any]]:
         "ORDER BY g.gem_date DESC, g.id DESC LIMIT %s",
         (family_id, child_id, LEDGER_LIMIT),
     ).fetchall()
-    return [
-        {
-            "id": int(r["id"]),
-            "date": r["gem_date"],
-            "gems": int(r["gems"]),
-            "reason": r["reason"],
-            "note": r.get("note"),
-            "assignment_id": r["assignment_id"],
-            "task_name": r.get("task_name"),
-            "subject": r.get("subject"),
-            "assignment": _ledger_assignment(r),
-            "created_at": r["created_at"],
-        }
-        for r in rows
-    ]
+    return [_ledger_item(r) for r in rows]
 
 
 def _ledger_assignment(r: dict[str, Any]) -> dict[str, Any] | None:
@@ -120,6 +140,118 @@ def _ledger_assignment(r: dict[str, Any]) -> dict[str, Any] | None:
         "project_name": r.get("project_name"),
         "due_date": r.get("due_date"),
     }
+
+
+def _grant_matches_category(note: str | None, reason: str, category: str) -> bool:
+    """事由筛选: 手动发放的事由落在 note 前缀 ("事由 · 备注"), A+ 单独一档."""
+    if category == A_PLUS_AUDIT_CATEGORY:
+        return reason == "earn_a_plus"
+    if reason != "bonus_manual":
+        return False
+    label = _category_label(category)
+    text = note or ""
+    return text == label or text.startswith(label + " · ")
+
+
+def _grant_reason_label(row: dict[str, Any]) -> str:
+    if row.get("reason") == "earn_a_plus":
+        return "A+ 奖励"
+    note = str(row.get("note") or "")
+    idx = note.find(" · ")
+    return note[:idx] if idx >= 0 else (note or "其他")
+
+
+def _grant_subject_label(row: dict[str, Any]) -> str:
+    linked = row.get("assignment") or {}
+    return linked.get("subject") or row.get("subject") or "未分科"
+
+
+def _grant_stats(items: list[dict[str, Any]]) -> dict[str, Any]:
+    """按发放日期 / 科目 / 事由汇总 (全部基于 gem_date 归集后的记录)."""
+    date_map: dict[date, dict[str, Any]] = {}
+    subject_map: dict[str, dict[str, Any]] = {}
+    reason_map: dict[str, dict[str, Any]] = {}
+    for it in items:
+        gems = int(it["gems"])
+        d = it["date"]
+        ds = date_map.get(d) or {"date": d, "count": 0, "gems": 0}
+        ds["count"] += 1
+        ds["gems"] += gems
+        date_map[d] = ds
+
+        subj = _grant_subject_label(it)
+        ss = subject_map.get(subj) or {"label": subj, "count": 0, "gems": 0}
+        ss["count"] += 1
+        ss["gems"] += gems
+        subject_map[subj] = ss
+
+        reason = _grant_reason_label(it)
+        rs = reason_map.get(reason) or {"label": reason, "count": 0, "gems": 0}
+        rs["count"] += 1
+        rs["gems"] += gems
+        reason_map[reason] = rs
+    return {
+        "total_count": len(items),
+        "total_gems": sum(int(it["gems"]) for it in items),
+        "by_date": [date_map[k] for k in sorted(date_map, reverse=True)],
+        "by_subject": list(subject_map.values()),
+        "by_reason": list(reason_map.values()),
+    }
+
+
+def list_grant_audit(
+    *,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    category: str | None = None,
+    subject: str | None = None,
+) -> dict[str, Any]:
+    """发放记录审计: 只含发放 (手动发放 / A+), 支持日期区间、事由、科目筛选."""
+    family_id, child_id = _scope(None, None)
+    if subject and subject not in config.SUBJECTS:
+        return {"items": [], "total_count": 0, "total_gems": 0,
+                "by_date": [], "by_subject": [], "by_reason": []}
+    where = [
+        "g.family_id = %s",
+        "g.child_id = %s",
+        "g.reason IN ('bonus_manual', 'earn_a_plus')",
+    ]
+    params: list[Any] = [family_id, child_id]
+    if date_from is not None:
+        where.append("g.gem_date >= %s")
+        params.append(date_from)
+    if date_to is not None:
+        where.append("g.gem_date <= %s")
+        params.append(date_to)
+    if subject:
+        where.append("a.subject = %s")
+        params.append(subject)
+    if category == A_PLUS_AUDIT_CATEGORY:
+        where.append("g.reason = 'earn_a_plus'")
+    elif category:
+        where.append("g.reason = 'bonus_manual'")
+    sql = (
+        "SELECT g.id, g.gem_date, g.gems, g.reason, g.note, g.assignment_id, "
+        "       a.task_name, a.subject, a.task_kind, a.project_id, a.due_date, "
+        "       p.name AS project_name, g.created_at "
+        "FROM kid_gem_ledger g "
+        "LEFT JOIN assignments a ON a.id = g.assignment_id "
+        "LEFT JOIN projects p ON p.id = a.project_id "
+        f"WHERE {' AND '.join(where)} "
+        "ORDER BY g.gem_date DESC, g.id DESC"
+    )
+    with get_conn() as conn:
+        rows = conn.execute(sql, params).fetchall()
+    items = [_ledger_item(r) for r in rows]
+    if category and category != A_PLUS_AUDIT_CATEGORY:
+        items = [
+            it for it in items
+            if _grant_matches_category(it["note"], it["reason"], category)
+        ]
+    # 统计先按完整筛选结果算, 再截断明细, 避免超过上限时汇总少算。
+    stats = _grant_stats(items)
+    stats["items"] = items[:GRANT_AUDIT_LIMIT]
+    return stats
 
 
 def _audit_rows(conn, family_id: int, child_id: int) -> list[dict[str, Any]]:
@@ -151,10 +283,12 @@ def get_gems(target: date | None = None) -> dict[str, Any]:
     family_id, child_id = _scope(None, None)
     day = target or local_today()
     categories = settings_service.get_gem_reward_categories()
+    week_start = day - timedelta(days=day.weekday())
     with get_conn() as conn:
         return {
             "balance": balance_of(conn, family_id, child_id),
             "today_earned": earned_on(conn, family_id, child_id, day),
+            "week_earned": earned_between(conn, family_id, child_id, week_start, day),
             "ledger": _ledger_rows(conn, family_id, child_id),
             "audit": _audit_rows(conn, family_id, child_id),
             "categories": categories,
@@ -256,6 +390,7 @@ def grant_bonus(
     note: str,
     client_token: str,
     *,
+    gem_date: date | None = None,
     conn=None,
     family_id: int | None = None,
     child_id: int | None = None,
@@ -264,6 +399,10 @@ def grant_bonus(
     amount = abs(int(gems))
     label = _category_label(category)
     text = label + (f" · {note.strip()}" if note.strip() else "")
+    today = local_today()
+    target_date = gem_date or today
+    if target_date > today:
+        raise FieldOutOfRangeError("发放日期不能晚于今天")
     with _write_conn(conn) as c:
         lock_child(c, fam, kid)
         cur = c.execute(
@@ -272,7 +411,7 @@ def grant_bonus(
             "VALUES (%s, %s, %s, %s, 'bonus_manual', %s, %s, %s) "
             "ON CONFLICT (client_token) WHERE client_token IS NOT NULL DO NOTHING "
             "RETURNING id",
-            (fam, kid, local_today(), amount, client_token, text,
+            (fam, kid, target_date, amount, client_token, text,
              datetime.now(timezone.utc)),
         )
         row = cur.fetchone()

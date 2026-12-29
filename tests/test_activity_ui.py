@@ -42,7 +42,7 @@ def test_activity_assets_are_wired():
 def test_gems_page_has_two_tabs():
     src = _src("pet.js")
     assert "data-gem-tab" in src
-    assert "宝石管理" in src
+    assert "发宝石" in src
     assert "宝石活动" in src
 
 

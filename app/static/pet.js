@@ -562,7 +562,20 @@ async function awardGem(item, btn) {
 /* ====== 家长端「宝石」页 ====== */
 let _gemToken = null;
 let _gemData = null;
-let _gemTab = 'manage';   // manage = 宝石管理, activity = 宝石活动
+let _gemTab = 'manage';   // manage = 发宝石, activity = 活动发放, audit = 发放审计
+let _gemRecentExpanded = false;   // 最近发放是否展开全部
+let _gemAuditPresenting = false;  // 家长端内「出示给孩子看」只读全屏
+const GEM_AUDIT_SUBJECTS = [['语文', '语文'], ['数学', '数学'], ['英语', '英语']];
+const GEM_AUDIT_A_PLUS = 'earn_a_plus';
+const GEM_RECENT_LIMIT = 6;
+// 发放记录审计的筛选条件与结果 (切页签回来保留上次筛选)
+let _gemAudit = {
+  from: '', to: '', category: '', subject: '',
+  initialized: false,   // 首次打开默认带出最近 30 天
+  items: [], totalCount: 0, totalGems: 0, loaded: false, error: '',
+  // 后端按发放日期 (gem_date) 归集的汇总
+  byDate: [], bySubject: [], byReason: [],
+};
 
 function _newGemToken() {
   if (window.crypto && typeof window.crypto.randomUUID === 'function') {
@@ -577,13 +590,55 @@ async function loadGemsPage() {
   root.innerHTML = '<p class="muted">正在数宝石…</p>';
   try {
     _gemData = await api('GET', '/kid/gems');
-    if (_gemTab === 'activity' && typeof loadActivityAdmin === 'function') {
+    // 活动列表要一直拉: 宝石页顶部的「当前活动卡 / 节日提醒卡」和页签红点都靠它。
+    if (typeof loadActivityAdmin === 'function') {
       try { await loadActivityAdmin(); } catch (e) { /* 活动列表拿不到也要能看宝石页 */ }
     }
+    if (_gemTab === 'audit') await _loadGemAudit();
     renderGemsPage(root);
   } catch (e) {
     root.innerHTML = `<p class="muted">宝石账本打不开：${escapeAttr(e.message)}</p>`;
   }
+}
+
+function _gemUpcomingFestival() {
+  if (typeof _actUpcomingFestival !== 'function') return null;
+  // 已有已发布活动时不催家长再发一个 (避免覆盖线上活动)
+  if (typeof _actLive === 'function') {
+    try { if (_actLive()) return null; } catch (e) { /* 活动列表异常不影响宝石页 */ }
+  }
+  try { return _actUpcomingFestival(); } catch (e) { return null; }
+}
+
+function _gemSceneHtml(reminder, live) {
+  if (!reminder && !live) return '';
+  const parts = [];
+  if (reminder) {
+    const when = reminder.daysUntil === 0
+      ? `今天是${reminder.name}`
+      : (reminder.daysUntil === 1 ? `明天就是${reminder.name}` : `${reminder.name}还有 ${reminder.daysUntil} 天`);
+    parts.push(`
+      <div class="gem-scene__card gem-scene__card--festival">
+        <div class="gem-scene__body">
+          <strong>${escapeAttr(when)}，提前发个转盘活动？</strong>
+          <span class="muted">一键套用模板，标题、日期、奖品都帮你填好。</span>
+        </div>
+        <button type="button" class="gem-scene__btn" data-festival-template="${escapeAttr(reminder.key)}">套用模板</button>
+      </div>`);
+  }
+  if (live) {
+    const when = (typeof _actWhenText === 'function') ? _actWhenText(live) : '';
+    const range = `${String(live.start_date).slice(0, 10)} ~ ${String(live.end_date).slice(0, 10)}`;
+    parts.push(`
+      <div class="gem-scene__card gem-scene__card--live">
+        <div class="gem-scene__body">
+          <strong>当前活动：${escapeAttr(live.title)}</strong>
+          <span class="muted">${escapeAttr(when || range)} · 已抽 ${Number(live.spin_count) || 0} 次 · 中奖 ${Number(live.won_gems) || 0} 宝石</span>
+        </div>
+        <button type="button" class="gem-scene__btn" data-gem-go-activity="1">查看活动</button>
+      </div>`);
+  }
+  return `<div class="gem-scene">${parts.join('')}</div>`;
 }
 
 function renderGemsPage(root) {
@@ -595,6 +650,8 @@ function renderGemsPage(root) {
   // 浮层、键盘导航与移动端尺寸, 不再用原生 <select> (展开面板改不动样式)。
   const categoryOptions = categories.map(c => [c.value, c.label]);
   const defaultCategory = categories[0].value;
+  const reminder = _gemUpcomingFestival();
+  const live = (typeof _actLive === 'function') ? _actLive() : null;
   root.innerHTML = `
     <div class="gem-page">
       <header class="gem-head">
@@ -606,40 +663,78 @@ function renderGemsPage(root) {
           ${_petImg(PET_ASSET + '/gems/gem.webp', '宝石', 'gem-ico')}
           <strong>${data.balance}</strong>
           <span>今日 +${data.today_earned}</span>
+          <span>本周 +${Number(data.week_earned) || 0}</span>
         </div>
       </header>
+      ${_gemSceneHtml(reminder, live)}
       <div class="gem-tabs" role="tablist">
         <button type="button" role="tab" class="gem-tab${_gemTab === 'manage' ? ' is-active' : ''}"
-                data-gem-tab="manage" aria-selected="${_gemTab === 'manage'}">宝石管理</button>
+                data-gem-tab="manage" aria-selected="${_gemTab === 'manage'}">发宝石</button>
         <button type="button" role="tab" class="gem-tab${_gemTab === 'activity' ? ' is-active' : ''}"
-                data-gem-tab="activity" aria-selected="${_gemTab === 'activity'}">宝石活动</button>
+                data-gem-tab="activity" aria-selected="${_gemTab === 'activity'}">活动发放${reminder ? '<span class="gem-tab__dot" aria-label="有节日活动提醒"></span>' : ''}</button>
+        <button type="button" role="tab" class="gem-tab${_gemTab === 'audit' ? ' is-active' : ''}"
+                data-gem-tab="audit" aria-selected="${_gemTab === 'audit'}">发放审计</button>
       </div>
       <div class="gem-tab-body"></div>
+      ${_gemAuditPresenting ? _gemAuditPresentHtml() : ''}
     </div>`;
 
   const body = root.querySelector('.gem-tab-body');
   if (_gemTab === 'activity') {
-    if (typeof renderActivityAdmin === 'function') renderActivityAdmin(body);
+    if (typeof renderActivityAdmin === 'function') {
+      const actOpen = (typeof _actIsFormOpen === 'function') ? _actIsFormOpen() : true;
+      renderActivityAdmin(body, { collapsed: !actOpen });
+    }
     else body.innerHTML = '<p class="muted">活动模块未加载。</p>';
+  } else if (_gemTab === 'audit') {
+    body.innerHTML = _gemAuditHtml(data);
+    _bindGemAudit(body, root);
   } else {
     body.innerHTML = _gemsManageHtml(data, categoryOptions, defaultCategory);
-    _bindGemsManage(body);
+    _bindGemsManage(body, root);
   }
+
+  root.querySelectorAll('[data-festival-template]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      _gemTab = 'activity';
+      if (typeof _actOpenTemplate === 'function') _actOpenTemplate(btn.dataset.festivalTemplate);
+      renderGemsPage(root);
+    });
+  });
+  root.querySelectorAll('[data-gem-go-activity]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      _gemTab = 'activity';
+      renderGemsPage(root);
+    });
+  });
+  if (_gemAuditPresenting) _bindGemAuditPresent(root);
 
   root.querySelectorAll('[data-gem-tab]').forEach(btn => {
     btn.addEventListener('click', async () => {
       if (_gemTab === btn.dataset.gemTab) return;
       _gemTab = btn.dataset.gemTab;
-      // 首次切到活动页签时 _actAdmin 还是空的, 先拉一次列表再画
+      _gemAuditPresenting = false;
+      // 切到活动页签时刷新一次活动列表, 拿到最新的抽奖次数与状态
       if (_gemTab === 'activity' && typeof loadActivityAdmin === 'function') {
         try { await loadActivityAdmin(); } catch (e) { /* 拿不到活动列表也要能看页签 */ }
       }
+      if (_gemTab === 'audit') await _loadGemAudit();
       renderGemsPage(root);
     });
   });
 }
 
+function _gemGrantLedger(data) {
+  return ((data && data.ledger) || []).filter(r =>
+    r && (r.reason === 'bonus_manual' || r.reason === 'earn_a_plus') && Number(r.gems) > 0);
+}
+
 function _gemsManageHtml(data, categoryOptions, defaultCategory) {
+  const grants = _gemGrantLedger(data);
+  const shown = _gemRecentExpanded ? grants : grants.slice(0, GEM_RECENT_LIMIT);
+  const more = grants.length > GEM_RECENT_LIMIT
+    ? `<button type="button" class="gem-recent-more" data-gem-recent-more="1">${_gemRecentExpanded ? '收起' : `展开全部（${grants.length}）`}</button>`
+    : '';
   return `
     <form class="gem-form" id="gem-form" novalidate>
       <div class="gem-form__row">
@@ -657,24 +752,29 @@ function _gemsManageHtml(data, categoryOptions, defaultCategory) {
         <span>事由</span>
         ${selectHtml('gem-category', categoryOptions, defaultCategory, '选择事由', '事由')}
       </div>
+      <label>发放日期（可补发）
+        <input name="gem_date" type="date" class="js-datepicker" value="${_gemAuditDefaultRange().to}" max="${_gemAuditDefaultRange().to}">
+      </label>
       <label>备注（可不填）
         <input name="note" maxlength="30" placeholder="例如：主动复习了错题">
       </label>
       <button type="submit" class="primary gem-grant-btn">${_petImg(PET_ASSET + '/gems/gem.webp', '', 'gem-ico')}<span>发宝石</span></button>
     </form>
     <div class="gem-ledger">
-      <h3>最近记录</h3>
-      ${data.ledger.length ? data.ledger.map(_gemRowHtml).join('') : '<p class="muted">还没有宝石记录。</p>'}
-    </div>
-    <div class="gem-audit">
-      <h3>审计日志</h3>
-      <p class="muted">每次余额变动都留痕，撤销发放也不会删除记录。</p>
-      ${(data.audit || []).length ? data.audit.map(_auditRowHtml).join('') : '<p class="muted">还没有余额变动。</p>'}
+      <h3>最近发放</h3>
+      ${shown.length ? shown.map(_gemRowHtml).join('') : '<p class="muted">还没有发放记录。</p>'}
+      ${more}
     </div>`;
 }
 
-function _bindGemsManage(root) {
+function _bindGemsManage(root, pageRoot) {
   if (typeof initSels === 'function') initSels(root);
+  if (typeof initDatePickersIn === 'function') initDatePickersIn(root);
+  const dateInput = root.querySelector('input[name="gem_date"]');
+  if (dateInput && dateInput._fpInstance && dateInput._fpInstance.set) {
+    // 补发只能选今天及以前
+    dateInput._fpInstance.set('maxDate', _gemAuditDefaultRange().to);
+  }
   root.querySelectorAll('[data-preset]').forEach(btn => {
     btn.addEventListener('click', () => {
       root.querySelector('input[name="gems"]').value = btn.dataset.preset;
@@ -693,6 +793,333 @@ function _bindGemsManage(root) {
   });
   root.querySelectorAll('[data-revoke-plus]').forEach(btn => {
     btn.addEventListener('click', () => _revokePlusGem(btn.dataset.revokePlus, btn));
+  });
+  const moreBtn = root.querySelector('[data-gem-recent-more]');
+  if (moreBtn) moreBtn.addEventListener('click', () => {
+    _gemRecentExpanded = !_gemRecentExpanded;
+    if (pageRoot) renderGemsPage(pageRoot);
+  });
+}
+
+/* ====== 发放记录审计 ====== */
+// 最近 30 天: 今天往前推 29 天到今天 (含首尾共 30 天)
+function _gemAuditDefaultRange() {
+  const p = (n) => String(n).padStart(2, '0');
+  const fmt = (d) => `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29);
+  return { from: fmt(start), to: fmt(today) };
+}
+
+async function _loadGemAudit() {
+  const st = _gemAudit;
+  if (!st.initialized) {
+    const range = _gemAuditDefaultRange();
+    st.from = range.from;
+    st.to = range.to;
+    st.initialized = true;
+  }
+  const qs = new URLSearchParams();
+  if (st.from) qs.set('date_from', st.from);
+  if (st.to) qs.set('date_to', st.to);
+  if (st.category) qs.set('category', st.category);
+  if (st.subject) qs.set('subject', st.subject);
+  const query = qs.toString();
+  try {
+    const r = await api('GET', '/kid/gems/grants' + (query ? `?${query}` : ''));
+    st.items = Array.isArray(r.items) ? r.items : [];
+    st.totalCount = Number(r.total_count) || 0;
+    st.totalGems = Number(r.total_gems) || 0;
+    st.byDate = Array.isArray(r.by_date) ? r.by_date : [];
+    st.bySubject = Array.isArray(r.by_subject) ? r.by_subject : [];
+    st.byReason = Array.isArray(r.by_reason) ? r.by_reason : [];
+    st.error = '';
+  } catch (e) {
+    st.items = [];
+    st.totalCount = 0;
+    st.totalGems = 0;
+    st.byDate = [];
+    st.bySubject = [];
+    st.byReason = [];
+    st.error = e.message || '未知错误';
+  }
+  st.loaded = true;
+}
+
+function _gemAuditSubject(row) {
+  const linked = row.assignment || null;
+  return (linked && linked.subject) || row.subject || '';
+}
+
+function _gemAuditCategoryLabel(row) {
+  if (row.reason === 'earn_a_plus') return 'A+ 奖励';
+  const note = String(row.note || '');
+  const idx = note.indexOf(' · ');
+  return idx >= 0 ? note.slice(0, idx) : (note || '其他');
+}
+
+function _gemAuditBreakdown(items) {
+  const dateMap = new Map();
+  const subjectMap = new Map();
+  const reasonMap = new Map();
+  (items || []).forEach(row => {
+    const gems = Number(row.gems) || 0;
+    const d = String(row.date || '');
+    const ds = dateMap.get(d) || { date: d, count: 0, gems: 0 };
+    ds.count += 1; ds.gems += gems; dateMap.set(d, ds);
+    const subj = _gemAuditSubject(row) || '未分科';
+    const s = subjectMap.get(subj) || { label: subj, count: 0, gems: 0 };
+    s.count += 1; s.gems += gems; subjectMap.set(subj, s);
+    const cat = _gemAuditCategoryLabel(row);
+    const r = reasonMap.get(cat) || { label: cat, count: 0, gems: 0 };
+    r.count += 1; r.gems += gems; reasonMap.set(cat, r);
+  });
+  return {
+    dates: [...dateMap.values()].sort((a, b) => b.date.localeCompare(a.date)),
+    subjects: [...subjectMap.values()],
+    reasons: [...reasonMap.values()],
+  };
+}
+
+function _gemAuditBreakdownHtml(items) {
+  if (!items || !items.length) return '';
+  const st = _gemAudit;
+  // 优先用后端按发放日期算好的汇总; 老接口/测试桩没带时回退到前端按明细算
+  const b = (st && Array.isArray(st.bySubject) && st.bySubject.length)
+    ? { dates: st.byDate || [], subjects: st.bySubject, reasons: st.byReason || [] }
+    : _gemAuditBreakdown(items);
+  const line = list => list.map(x => `${escapeAttr(x.label)} ${x.count} 笔 / ${x.gems} 颗`).join(' · ');
+  const dateLine = list => (list || []).map(x => `${escapeAttr(String(x.date).slice(5))} ${x.count} 笔 / ${x.gems} 颗`).join(' · ');
+  return `
+    <div class="gem-audit-breakdown">
+      <div><span class="muted">按日期</span><span>${dateLine(b.dates) || '—'}</span></div>
+      <div><span class="muted">按科目</span><span>${line(b.subjects)}</span></div>
+      <div><span class="muted">按事由</span><span>${line(b.reasons)}</span></div>
+    </div>`;
+}
+
+function _gemAuditCsv(items) {
+  const esc = (v) => {
+    const s = String(v == null ? '' : v);
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const lines = [['日期', '科目', '事由/说明', '宝石数'].join(',')];
+  (items || []).forEach(row => {
+    const linked = row.assignment || null;
+    const taskName = (linked && linked.task_name) || row.task_name;
+    const label = row.reason === 'earn_a_plus'
+      ? `A+ · ${taskName || '作业'}`
+      : (row.note || row.reason);
+    lines.push([row.date, _gemAuditSubject(row), label, row.gems].map(esc).join(','));
+  });
+  return '\ufeff' + lines.join('\r\n') + '\r\n';
+}
+
+function _gemAuditExport() {
+  const csv = _gemAuditCsv(_gemAudit.items);
+  try {
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    a.download = `宝石发放审计_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) { /* 忽略 */ } }, 0);
+    toast(`已导出 ${_gemAudit.items.length} 条记录`);
+  } catch (e) {
+    toast('导出失败：' + e.message);
+  }
+}
+
+function _gemAuditPrintHtml() {
+  const st = _gemAudit;
+  const rows = st.items.map(row => {
+    const linked = row.assignment || null;
+    const taskName = (linked && linked.task_name) || row.task_name;
+    const label = row.reason === 'earn_a_plus'
+      ? `A+ · ${taskName || '作业'}`
+      : (row.note || row.reason);
+    return `<tr><td>${escapeAttr(String(row.date))}</td><td>${escapeAttr(_gemAuditSubject(row) || '—')}</td>`
+      + `<td>${escapeAttr(label)}</td><td class="num">+${row.gems}</td></tr>`;
+  }).join('');
+  const range = (st.from || st.to)
+    ? ` · ${escapeAttr(st.from || '最早')} ~ ${escapeAttr(st.to || '今天')}`
+    : '';
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>宝石发放审计</title>`
+    + `<style>body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;padding:24px;color:#3a2c1d}`
+    + `h1{font-size:20px;margin:0 0 8px}p{color:#8a7964;margin:0 0 16px}`
+    + `table{width:100%;border-collapse:collapse;font-size:14px}`
+    + `th,td{border-bottom:1px solid #e8ddc9;padding:8px 6px;text-align:left}`
+    + `th{color:#6b4a1c}.num{text-align:right;color:#2f7a3a;font-weight:700}</style></head><body>`
+    + `<h1>宝石发放审计</h1><p>仅家长端 · 共 ${st.totalCount} 笔 · 合计 ${st.totalGems} 颗${range}</p>`
+    + `<table><thead><tr><th>日期</th><th>科目</th><th>事由/说明</th><th class="num">宝石</th></tr></thead>`
+    + `<tbody>${rows}</tbody></table></body></html>`;
+}
+
+function _gemAuditPrint() {
+  try {
+    const win = window.open('', '_blank');
+    if (!win) { toast('浏览器拦截了打印窗口，请允许弹窗后重试'); return; }
+    win.document.write(_gemAuditPrintHtml());
+    win.document.close();
+    win.focus();
+    win.print();
+  } catch (e) {
+    toast('打印失败：' + e.message);
+  }
+}
+
+function _gemAuditPresentHtml() {
+  const st = _gemAudit;
+  const rows = st.items.length
+    ? st.items.map(_gemAuditRowHtml).join('')
+    : '<p class="muted">没有符合条件的发放记录。</p>';
+  return `
+    <div class="gem-present" role="dialog" aria-modal="true" aria-label="宝石发放记录（出示给孩子看）">
+      <header class="gem-present__head">
+        <div>
+          <h3>宝石发放记录</h3>
+          <p class="muted">共 ${st.totalCount} 笔 · 合计 ${st.totalGems} 颗</p>
+        </div>
+        <button type="button" class="gem-present__close" data-gem-present-close="1">关闭并返回</button>
+      </header>
+      ${_gemAuditBreakdownHtml(st.items)}
+      <div class="gem-present__list">${rows}</div>
+      <p class="gem-present__note muted">仅家长端展示，孩子端没有这个入口。</p>
+    </div>`;
+}
+
+function _bindGemAuditPresent(root) {
+  root.querySelectorAll('[data-gem-present-close]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      _gemAuditPresenting = false;
+      renderGemsPage(root);
+    });
+  });
+}
+
+function _gemAuditHtml(data) {
+  const categories = (Array.isArray(data.categories) && data.categories.length)
+    ? data.categories
+    : [{ value: 'other', label: '其他' }];
+  const categoryOptions = [['', '全部事由']]
+    .concat(categories.map(c => [c.value, c.label]))
+    .concat([[GEM_AUDIT_A_PLUS, 'A+ 奖励']]);
+  const subjectOptions = [['', '全部科目']].concat(GEM_AUDIT_SUBJECTS);
+  const st = _gemAudit;
+  let list;
+  if (st.error) {
+    list = `<p class="muted">发放记录加载失败：${escapeAttr(st.error)}</p>`;
+  } else if (!st.items.length) {
+    list = '<p class="muted">没有符合条件的发放记录。</p>';
+  } else {
+    list = st.items.map(_gemAuditRowHtml).join('');
+  }
+  const audit = Array.isArray(data.audit) ? data.audit : [];
+  const flow = audit.length
+    ? audit.map(_auditRowHtml).join('')
+    : '<p class="muted">还没有余额变动。</p>';
+  return `
+    <div class="gem-grant-audit">
+      <header class="gem-grant-audit__head">
+        <div class="gem-grant-audit__title">
+          <h3>发放记录审计 <span class="gem-private-tag">仅家长可见</span></h3>
+          <p class="muted">只统计发放给孩子的宝石（家长发放与 A+ 奖励），可按日期、事由、科目筛选。</p>
+        </div>
+        <div class="gem-audit-actions">
+          <button type="button" class="gem-audit-action" data-gem-audit-export="1">导出 CSV</button>
+          <button type="button" class="gem-audit-action" data-gem-audit-print="1">打印</button>
+          <button type="button" class="gem-audit-action gem-audit-action--primary" data-gem-audit-present="1">出示给孩子看</button>
+        </div>
+      </header>
+      <form class="gem-audit-filter" id="gem-audit-form" novalidate>
+        <label>开始日期
+          <input name="date_from" type="date" class="js-datepicker" value="${escapeAttr(st.from)}">
+        </label>
+        <label>结束日期
+          <input name="date_to" type="date" class="js-datepicker" value="${escapeAttr(st.to)}">
+        </label>
+        <div class="gem-field">
+          <span>事由</span>
+          ${selectHtml('gem-audit-category', categoryOptions, st.category, '全部事由', '事由')}
+        </div>
+        <div class="gem-field">
+          <span>科目</span>
+          ${selectHtml('gem-audit-subject', subjectOptions, st.subject, '全部科目', '科目')}
+        </div>
+        <div class="gem-audit-filter__actions">
+          <button type="submit" class="primary gem-audit-search">搜索</button>
+          <button type="button" class="gem-audit-reset">重置</button>
+        </div>
+      </form>
+      <p class="gem-audit-summary muted">共 ${st.totalCount} 笔 · 合计 ${st.totalGems} 颗</p>
+      ${_gemAuditBreakdownHtml(st.items)}
+      <div class="gem-grant-audit__list">${list}</div>
+      <details class="gem-audit-flow">
+        <summary>余额变动流水（${audit.length}）</summary>
+        <p class="muted">每次余额变动都留痕，撤销发放也不会删除记录。</p>
+        ${flow}
+      </details>
+    </div>`;
+}
+
+function _gemAuditRowHtml(row) {
+  const linked = row.assignment || null;
+  const taskName = (linked && linked.task_name) || row.task_name;
+  let label = row.note || row.reason;
+  if (row.reason === 'earn_a_plus') label = `A+ · ${taskName || '作业'}`;
+  return `
+    <div class="gem-audit-row">
+      <span class="gem-audit-row__date">${escapeAttr(String(row.date))}</span>
+      <span class="gem-row__label">${_gemRowTagHtml(row)}${escapeAttr(label)}</span>
+      <strong>+${row.gems}</strong>
+    </div>`;
+}
+
+function _bindGemAudit(root, pageRoot) {
+  if (typeof initSels === 'function') initSels(root);
+  if (typeof initDatePickersIn === 'function') initDatePickersIn(root);
+  const form = root.querySelector('#gem-audit-form');
+  if (!form) return;
+  const apply = async () => {
+    const st = _gemAudit;
+    st.from = (form.querySelector('[name="date_from"]').value || '').trim();
+    st.to = (form.querySelector('[name="date_to"]').value || '').trim();
+    st.category = form.querySelector('#gem-audit-category').value || '';
+    st.subject = form.querySelector('#gem-audit-subject').value || '';
+    await _loadGemAudit();
+    if (_gemTab === 'audit' && pageRoot) renderGemsPage(pageRoot);
+  };
+  form.addEventListener('submit', (ev) => { ev.preventDefault(); apply(); });
+  // 事由/科目选完就筛, 不用再点一次搜索
+  ['#gem-audit-category', '#gem-audit-subject'].forEach(sel => {
+    const el = form.querySelector(sel);
+    if (el) el.addEventListener('change', () => { apply(); });
+  });
+  const reset = form.querySelector('.gem-audit-reset');
+  if (reset) {
+    reset.addEventListener('click', async () => {
+      const range = _gemAuditDefaultRange();
+      _gemAudit.from = range.from; _gemAudit.to = range.to;
+      _gemAudit.category = ''; _gemAudit.subject = '';
+      _gemAudit.initialized = true;
+      await _loadGemAudit();
+      if (_gemTab === 'audit' && pageRoot) renderGemsPage(pageRoot);
+    });
+  }
+  const exportBtn = root.querySelector('[data-gem-audit-export]');
+  if (exportBtn) exportBtn.addEventListener('click', _gemAuditExport);
+  const printBtn = root.querySelector('[data-gem-audit-print]');
+  if (printBtn) printBtn.addEventListener('click', _gemAuditPrint);
+  const presentBtn = root.querySelector('[data-gem-audit-present]');
+  if (presentBtn) presentBtn.addEventListener('click', () => {
+    _gemAuditPresenting = true;
+    if (pageRoot) renderGemsPage(pageRoot);
   });
 }
 
@@ -775,14 +1202,25 @@ async function _submitGems(ev, root) {
   }
   const category = form.querySelector('#gem-category').value;
   const note = form.querySelector('input[name="note"]').value.trim();
+  const today = _gemAuditDefaultRange().to;
+  const gemDate = (form.querySelector('input[name="gem_date"]').value || '').trim() || today;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(gemDate)) {
+    toast('发放日期格式不对，请重新选择');
+    return;
+  }
+  if (gemDate > today) {
+    toast('发放日期不能晚于今天');
+    return;
+  }
   const cat = ((_gemData && _gemData.categories) || []).find(c => c.value === category);
+  const dateTip = gemDate === today ? `发放日期：${gemDate}` : `发放日期：${gemDate}（补发）`;
   const ok = await confirmDialog({
     title: '确认发放宝石',
     iconHtml: `<img class="confirm-gem" src="${PET_ASSET}/gems/gem.webp" alt="">`,
     leadHtml: `确认发放 <b class="confirm-strong">${gems}</b> 颗宝石给孩子？`,
     subject: cat ? cat.label : category,
     target: note || '（无备注）',
-    note: '发放后立即计入余额，并记入审计日志。',
+    note: `${dateTip}；发放后立即计入余额，并记入审计日志。`,
     okText: '确认发放',
   });
   if (!ok) return;
@@ -793,6 +1231,7 @@ async function _submitGems(ev, root) {
       gems,
       category,
       note,
+      gem_date: gemDate,
       client_token: _gemToken,
     });
     _gemToken = null;

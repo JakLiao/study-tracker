@@ -380,6 +380,119 @@ const ACT_STATE_LABELS = {
 //   { id: 13,  mode: 'live' }   修改配置 —— 保存 = 就地改正在进行的活动
 let _actTarget = null;
 
+// 宝石页里的活动表单默认折叠, 点「新建活动 / 修改配置 / 继续编辑」才展开。
+let _actFormOpen = false;
+// 节日模板预填 (只作用于新建表单, 渲染一次后清空)
+let _actPrefill = null;
+
+function _actIsFormOpen() {
+  return _actFormOpen;
+}
+
+// ====== 节日提醒 ======
+//
+// 固定日期节日直接按月日算; 农历节日 (春节/元宵/端午/中秋) 用内置公历日期表,
+// 覆盖 2026~2030。表里没有的年份跳过农历节日, 固定日期节日照常提醒。
+const ACT_FIXED_FESTIVALS = [
+  { key: 'newyear', name: '元旦', month: 1, day: 1, theme: 'newyear' },
+  { key: 'children', name: '儿童节', month: 6, day: 1, theme: 'christmas' },
+  { key: 'national', name: '国庆节', month: 10, day: 1, theme: 'newyear' },
+  { key: 'christmas', name: '圣诞节', month: 12, day: 25, theme: 'christmas' },
+];
+const ACT_LUNAR_FESTIVALS = [
+  { key: 'spring', name: '春节', theme: 'newyear' },
+  { key: 'lantern', name: '元宵节', theme: 'newyear' },
+  { key: 'dragonboat', name: '端午节', theme: 'newyear' },
+  { key: 'midautumn', name: '中秋节', theme: 'newyear' },
+];
+const ACT_LUNAR_DATES = {
+  spring: {
+    2026: '2026-02-17', 2027: '2027-02-06', 2028: '2028-01-26',
+    2029: '2029-02-13', 2030: '2030-02-03',
+  },
+  lantern: {
+    2026: '2026-03-03', 2027: '2027-02-20', 2028: '2028-02-09',
+    2029: '2029-02-27', 2030: '2030-02-17',
+  },
+  dragonboat: {
+    2026: '2026-06-19', 2027: '2027-06-09', 2028: '2028-05-28',
+    2029: '2029-06-16', 2030: '2030-06-05',
+  },
+  midautumn: {
+    2026: '2026-09-25', 2027: '2027-09-15', 2028: '2028-10-03',
+    2029: '2029-09-22', 2030: '2030-09-12',
+  },
+};
+
+function _actFestivalCandidates(year) {
+  const out = [];
+  const pad = (n) => String(n).padStart(2, '0');
+  for (const f of ACT_FIXED_FESTIVALS) {
+    for (const y of [year, year + 1]) {
+      out.push({
+        key: f.key, name: f.name, theme: f.theme,
+        date: `${y}-${pad(f.month)}-${pad(f.day)}`,
+      });
+    }
+  }
+  for (const f of ACT_LUNAR_FESTIVALS) {
+    const dates = ACT_LUNAR_DATES[f.key] || {};
+    for (const y of [year, year + 1]) {
+      if (dates[y]) out.push({ key: f.key, name: f.name, theme: f.theme, date: dates[y] });
+    }
+  }
+  return out;
+}
+
+function _actNearestFestival(key, today) {
+  const t = String(today || _actToday());
+  const year = Number(t.slice(0, 4));
+  let best = null;
+  for (const f of _actFestivalCandidates(year)) {
+    if (key && f.key !== key) continue;
+    const days = _actDaysBetween(t, f.date);
+    if (days === null) continue;
+    const until = days - 1;
+    if (until < 0) continue;
+    if (!best || until < best.daysUntil) best = Object.assign({}, f, { daysUntil: until });
+  }
+  return best;
+}
+
+// 今天起 windowDays 天内 (含今天) 最近的节日; 没有返回 null。
+function _actUpcomingFestival(today, windowDays) {
+  const t = String(today || _actToday());
+  const win = windowDays == null ? 2 : Number(windowDays);
+  const f = _actNearestFestival(null, t);
+  if (!f || f.daysUntil > win) return null;
+  return f;
+}
+
+function _actFestivalTemplate(festival) {
+  const f = typeof festival === 'string' ? _actNearestFestival(festival, _actToday()) : festival;
+  if (!f) return null;
+  const today = _actToday();
+  // 活动今天就能开始, 至少覆盖到节日次日; 节日已过则兜底成今天起 3 天
+  let end = _actShiftDate(f.date, 1);
+  if (_actDaysBetween(today, end) < 1) end = _actShiftDate(today, 2);
+  return {
+    title: `${f.name}幸运大转盘`,
+    theme: f.theme || 'newyear',
+    start_date: today,
+    end_date: end,
+    daily_limit: 3,
+    total_limit: 10,
+    prizes: ACT_PRESET_PRIZES.map(p => Object.assign({}, p)),
+  };
+}
+
+// 宝石页节日提醒卡「套用模板」: 展开新建表单并带上预填配置。
+function _actOpenTemplate(key) {
+  _actPrefill = _actFestivalTemplate(key);
+  _actTarget = null;
+  _actFormOpen = true;
+}
+
 // 活动列表的三种取法: 正在进行的 / 所有草稿 / 全部。
 function _actItems() {
   return (_actAdmin && Array.isArray(_actAdmin.items)) ? _actAdmin.items : [];
@@ -562,7 +675,10 @@ function _actFormHeadHtml(target) {
   return `
     <div class="act-form__head">
       <h4>${escapeAttr(title)}</h4>
-      ${target.mode === 'new' ? '' : '<button type="button" class="ghost" id="act-new">新建活动</button>'}
+      <div class="act-form__head-btns">
+        ${target.mode === 'new' ? '' : '<button type="button" class="ghost" id="act-new">新建活动</button>'}
+        <button type="button" class="ghost" id="act-collapse">收起</button>
+      </div>
     </div>
     <p class="muted act-form__hint">${escapeAttr(hint)}</p>`;
 }
@@ -591,20 +707,28 @@ function _actThemePickerHtml(current) {
 
 function _actFormHtml(target) {
   const a = target.item;
+  const prefill = (target.mode === 'new' && _actPrefill) ? _actPrefill : null;
   const prizes = a && a.prizes && a.prizes.length
     ? a.prizes
-    : ACT_PRESET_PRIZES.map(p => Object.assign({}, p));
+    : ((prefill && prefill.prizes && prefill.prizes.length)
+      ? prefill.prizes
+      : ACT_PRESET_PRIZES.map(p => Object.assign({}, p)));
   const today = _actToday();
-  const startDate = a ? String(a.start_date).slice(0, 10) : today;
-  const endDate = a ? String(a.end_date).slice(0, 10) : _actShiftDate(today, 6);
+  const startDate = a ? String(a.start_date).slice(0, 10)
+    : (prefill ? prefill.start_date : today);
+  const endDate = a ? String(a.end_date).slice(0, 10)
+    : (prefill ? prefill.end_date : _actShiftDate(today, 6));
   const saveText = target.mode === 'live' ? '保存修改' : '保存草稿';
-  const theme = _actTheme(a && a.theme).key;
+  const theme = _actTheme(a ? a.theme : (prefill && prefill.theme)).key;
+  const title = a ? a.title : (prefill ? prefill.title : '');
+  const daily = a ? a.daily_limit : (prefill ? prefill.daily_limit : 3);
+  const total = a ? a.total_limit : (prefill ? prefill.total_limit : 10);
   return `
     <div class="act-form" id="act-form">
       ${_actFormHeadHtml(target)}
       <label>活动标题
         <input name="title" maxlength="20" placeholder="例如：幸运转盘"
-               value="${escapeAttr(a ? a.title : '')}" />
+               value="${escapeAttr(title)}" />
       </label>
       ${_actThemePickerHtml(theme)}
       <div class="act-form__dates">
@@ -621,14 +745,14 @@ function _actFormHtml(target) {
         <label>每日可抽次数
           <span class="act-num-cell" data-unit="次">
             <input name="daily_limit" type="number" min="1" max="100"
-                   value="${a ? a.daily_limit : 3}" />
+                   value="${daily}" />
           </span>
           <small class="muted">孩子每天最多抽几次</small>
         </label>
         <label>活动期总上限
           <span class="act-num-cell" data-unit="次">
             <input name="total_limit" type="number" min="1" max="1000"
-                   value="${a ? a.total_limit : 10}" />
+                   value="${total}" />
           </span>
           <small class="muted">整个活动期最多抽几次</small>
         </label>
@@ -769,7 +893,7 @@ function _actDraftsHtml(drafts) {
     </div>`;
 }
 
-function renderActivityAdmin(root) {
+function renderActivityAdmin(root, opts) {
   // flatpickr 浮层挂在 body 下, 重画表单后不收会残留并挡住「保存」的点击命中。
   // 家长端所有重画路径 (切目标 / loadGemsPage) 都经过这里。
   if (typeof closeAnyOpenDatePicker === 'function') closeAnyOpenDatePicker();
@@ -777,17 +901,24 @@ function renderActivityAdmin(root) {
   const live = _actLive();
   const drafts = _actDraftList();
   const target = _actResolveTarget();
+  // 宝石页里默认折叠表单; 直接调用不传 opts 时保持展开 (兼容既有用例)。
+  const collapsed = !!(opts && opts.collapsed);
+  const formHtml = collapsed ? '' : `<div class="act-form-box">${_actFormHtml(target)}</div>`;
+  if (!collapsed && target.mode === 'new') _actPrefill = null;
   root.innerHTML = `
     <div class="act-admin">
-      <h3>宝石活动</h3>
+      <h3>活动发放</h3>
       <p class="muted">配置一个转盘活动，发布后孩子端灵宠页顶部会出现横幅。</p>
       ${live
         ? _actLiveCardHtml(live)
-        : '<p class="muted">还没有已发布的活动，下面配置一个。</p>'}
+        : '<p class="muted">还没有已发布的活动。</p>'}
       ${drafts.length ? _actDraftsHtml(drafts) : ''}
-      <div class="act-form-box">${_actFormHtml(target)}</div>
-      <div class="act-history">
-        <h4>历史活动</h4>
+      ${collapsed
+        ? '<div class="act-open-bar"><button type="button" class="primary" id="act-open-new">新建活动</button><span class="muted">点击展开配置表单</span></div>'
+        : ''}
+      ${formHtml}
+      <details class="act-history">
+        <summary>历史活动（${items.length}）</summary>
         ${items.length ? items.map(i => `
           <div class="act-history-row">
             <span>${escapeAttr(i.title)}</span>
@@ -796,12 +927,79 @@ function renderActivityAdmin(root) {
             <span class="muted">${escapeAttr(String(i.start_date).slice(0, 10))} ~ ${escapeAttr(String(i.end_date).slice(0, 10))}</span>
             <span class="muted">已抽 ${i.spin_count} 次 · 中奖 ${i.won_gems} 宝石</span>
           </div>`).join('') : '<p class="muted">还没有历史活动。</p>'}
-      </div>
+      </details>
     </div>`;
-  _bindActivityAdmin(root, target);
+  _bindActivityAdmin(root, target, { collapsed });
 }
 
-function _bindActivityAdmin(root, initialTarget) {
+function _bindActivityAdmin(root, initialTarget, opts) {
+  // 切表单目标: 重新画整页, 目标写在 _actTarget 里, 画完接着用。
+  const switchTarget = (next) => {
+    _actTarget = next;
+    _actFormOpen = true;
+    renderActivityAdmin(root, { collapsed: false });
+  };
+
+  // 折叠态也要能点「新建活动 / 修改配置 / 继续编辑 / 结束活动 / 删除草稿」,
+  // 所以这些按钮的绑定放在「找表单」之前。
+  const openNewBtn = root.querySelector('#act-open-new');
+  if (openNewBtn) openNewBtn.addEventListener('click', () => switchTarget(null));
+
+  const editLiveBtn = root.querySelector('#act-edit-live');
+  if (editLiveBtn) editLiveBtn.addEventListener('click', () => {
+    const live = _actLive();
+    if (!live) return;
+    switchTarget({ id: live.id, mode: 'live' });
+  });
+
+  root.querySelectorAll('[data-act-edit-draft]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      switchTarget({ id: Number(btn.dataset.actEditDraft), mode: 'draft' });
+    });
+  });
+
+  root.querySelectorAll('[data-act-del-draft]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const id = Number(btn.dataset.actDelDraft);
+      const ok = await _actConfirm({
+        title: '删除草稿',
+        lead: '草稿删掉就找不回来了（孩子端的活动不受影响）。',
+        okText: '删除',
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        await api('DELETE', `/kid/activities/admin/${id}`);
+        if (_actTarget && _actTarget.id === id) _actTarget = null;
+        toast('草稿已删除');
+        await loadGemsPage();
+      } catch (e) {
+        toast(e.message);
+      }
+    });
+  });
+
+  const endBtn = root.querySelector('#act-end');
+  if (endBtn) endBtn.addEventListener('click', async () => {
+    const live = _actLive();
+    if (!live) return;
+    const ok = await _actConfirm({
+      title: '结束活动',
+      lead: '结束后孩子端立刻看不到横幅，也不能再抽奖。',
+      okText: '结束活动',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api('POST', `/kid/activities/admin/${live.id}/end`);
+      if (_actTarget && _actTarget.id === live.id) _actTarget = null;
+      toast('活动已结束');
+      await loadGemsPage();
+    } catch (e) {
+      toast(e.message);
+    }
+  });
+
   const box = root.querySelector('#act-form');
   if (!box) return;
   const form = box;
@@ -901,47 +1099,13 @@ function _bindActivityAdmin(root, initialTarget) {
     return body;
   };
 
-  // 切表单目标: 重新画整页, 目标写在 _actTarget 里, 画完接着用。
-  const switchTarget = (next) => {
-    _actTarget = next;
-    renderActivityAdmin(root);
-  };
-
   const newBtn = box.querySelector('#act-new');
   if (newBtn) newBtn.addEventListener('click', () => switchTarget(null));
 
-  const editLiveBtn = root.querySelector('#act-edit-live');
-  if (editLiveBtn) editLiveBtn.addEventListener('click', () => {
-    const live = _actLive();
-    if (!live) return;
-    switchTarget({ id: live.id, mode: 'live' });
-  });
-
-  root.querySelectorAll('[data-act-edit-draft]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      switchTarget({ id: Number(btn.dataset.actEditDraft), mode: 'draft' });
-    });
-  });
-
-  root.querySelectorAll('[data-act-del-draft]').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const id = Number(btn.dataset.actDelDraft);
-      const ok = await _actConfirm({
-        title: '删除草稿',
-        lead: '草稿删掉就找不回来了（孩子端的活动不受影响）。',
-        okText: '删除',
-        danger: true,
-      });
-      if (!ok) return;
-      try {
-        await api('DELETE', `/kid/activities/admin/${id}`);
-        if (_actTarget && _actTarget.id === id) _actTarget = null;
-        toast('草稿已删除');
-        await loadGemsPage();
-      } catch (e) {
-        toast(e.message);
-      }
-    });
+  const collapseBtn = box.querySelector('#act-collapse');
+  if (collapseBtn) collapseBtn.addEventListener('click', () => {
+    _actFormOpen = false;
+    renderActivityAdmin(root, { collapsed: true });
   });
 
   const testBtn = box.querySelector('#act-test-spin');
@@ -1018,6 +1182,7 @@ function _bindActivityAdmin(root, initialTarget) {
       await api('POST', `/kid/activities/admin/${aid}/publish`);
       target = { id: aid, mode: 'live' };
       _actTarget = target;
+      _actFormOpen = false;
       // 先刷新再提示: 提示要说"什么时候生效", 那是服务端的判定 (本地时区
       // 可能和服务端差一天), 刷新完拿服务端的 state 来写提示。
       await loadGemsPage();
@@ -1033,27 +1198,6 @@ function _bindActivityAdmin(root, initialTarget) {
     }
   };
   if (publishBtn) publishBtn.addEventListener('click', doPublish);
-
-  const endBtn = root.querySelector('#act-end');
-  if (endBtn) endBtn.addEventListener('click', async () => {
-    const live = _actLive();
-    if (!live) return;
-    const ok = await _actConfirm({
-      title: '结束活动',
-      lead: '结束后孩子端立刻看不到横幅，也不能再抽奖。',
-      okText: '结束活动',
-      danger: true,
-    });
-    if (!ok) return;
-    try {
-      await api('POST', `/kid/activities/admin/${live.id}/end`);
-      if (_actTarget && _actTarget.id === live.id) _actTarget = null;
-      toast('活动已结束');
-      await loadGemsPage();
-    } catch (e) {
-      toast(e.message);
-    }
-  });
 }
 
 // 发布成功后的提示。生效时间按**服务端**的判定写 ——

@@ -829,9 +829,32 @@ class GemRewardCategory(BaseModel):
 class KidGemsResponse(BaseModel):
     balance: int
     today_earned: int
+    week_earned: int = 0
     ledger: list[GemLedgerItem] = []
     audit: list[GemAuditItem] = []
     categories: list[GemRewardCategory] = []
+
+
+class GemGrantStatItem(BaseModel):
+    label: str
+    count: int
+    gems: int
+
+
+class GemGrantDateStat(BaseModel):
+    date: date
+    count: int
+    gems: int
+
+
+class GemGrantAuditResponse(BaseModel):
+    items: list[GemLedgerItem] = []
+    total_count: int = 0
+    total_gems: int = 0
+    # 统计按「发放日期」(gem_date) 归集, 不受补发操作时间影响
+    by_date: list[GemGrantDateStat] = []
+    by_subject: list[GemGrantStatItem] = []
+    by_reason: list[GemGrantStatItem] = []
 
 
 class GemAwardRequest(BaseModel):
@@ -854,6 +877,8 @@ class GemGrantRequest(BaseModel):
     # 未匹配到的值在 gem_service 里兜底成「其他」。
     category: Annotated[str, Field(max_length=40)] = "classwork"
     note: Annotated[str, Field(max_length=30)] = ""
+    # 指定发放日期 (补发用), 空 = 今天; 不能晚于今天
+    gem_date: Annotated[str, Field(max_length=10)] = ""
     client_token: Annotated[str, Field(min_length=8, max_length=64)]
 
 

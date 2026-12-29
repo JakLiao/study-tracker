@@ -139,6 +139,17 @@
 .act-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .act-actions button[disabled] { opacity: 0.5; cursor: not-allowed; }
 
+.act-form__head-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.act-open-bar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.act-open-bar .muted { font-size: 12px; }
+.act-history { margin-top: 8px; }
+.act-history summary {
+  cursor: pointer; font-weight: 700; font-size: 14px; color: #6d6155;
+  padding: 6px 0;
+}
 .act-history-row {
   display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
   padding: 8px 0; border-bottom: 1px solid var(--line, #e8dfd0); font-size: 13px;
