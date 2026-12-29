@@ -693,9 +693,12 @@ function renderGemsPage(root) {
           <h2>学习宝石</h2>
           <p class="muted">A+ 发 1 颗；奖励事由可在设置页配置，一次可发多颗。</p>
         </div>
-        <div class="gem-balance">
+        <div class="gem-balance" aria-label="孩子当前拥有 ${data.balance} 颗宝石">
           ${_petImg(PET_ASSET + '/gems/gem.webp', '宝石', 'gem-ico')}
+          <span class="gem-balance__owned">当前拥有</span>
           <strong>${data.balance}</strong>
+          <span class="gem-balance__unit">颗</span>
+          <span class="gem-balance__sep" aria-hidden="true"></span>
           <span>今日 +${data.today_earned}</span>
           <span>本周 +${Number(data.week_earned) || 0}</span>
         </div>

@@ -287,8 +287,10 @@
   display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 14px;
   background: #fff8e8; border: 1px solid #efd9a8; white-space: nowrap;
 }
-.gem-balance strong { font-size: 24px; }
+.gem-balance strong { font-size: 24px; line-height: 1; }
 .gem-balance span { color: #8a7964; font-size: 12px; }
+.gem-balance .gem-balance__unit { color: #6b4a1c; font-weight: 700; }
+.gem-balance .gem-balance__sep { width: 1px; height: 16px; background: #efd9a8; }
 .gem-form {
   display: flex; flex-direction: column; gap: 10px; padding: 14px;
   border-radius: 16px; background: #fffdf7; border: 1px solid #efe3cc;

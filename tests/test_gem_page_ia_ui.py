@@ -116,6 +116,7 @@ const text = (sel) => { const n = doc.querySelector(sel); return n ? n.textConte
   out.hasDot = !!doc.querySelector('.gem-tab__dot');
   out.sceneText = text('.gem-scene__card--festival');
   out.weekText = text('.gem-balance');
+  out.balanceText = text('.gem-balance');
   out.recentRows = doc.querySelectorAll('.gem-ledger .gem-row').length;
   out.firstRowOrder = [...doc.querySelector('.gem-ledger .gem-row').children].map(c => c.textContent.trim());
   out.qtyTiers = [...doc.querySelectorAll('.gem-ledger .gem-row__qty')].slice(0, 3).map(e => e.className);
@@ -236,6 +237,9 @@ def test_p0_ia_tabs_recent_and_week(ia_live):
     assert ia_live["hasDot"] is True
     assert "元旦" in ia_live["sceneText"]
     assert "本周 +8" in ia_live["weekText"]
+    assert "当前拥有" in ia_live["balanceText"]
+    assert "10" in ia_live["balanceText"]
+    assert "颗" in ia_live["balanceText"]
     assert ia_live["recentRows"] == 6
     # 数量紧跟日期之后, 1/2/3+ 用不同颜色档位
     assert ia_live["firstRowOrder"][1] == "+1"
