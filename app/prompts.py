@@ -4,7 +4,7 @@
 - 强制纯 JSON 数组输出
 - 每条 source_span 原文逐字照抄
 - confidence 三档
-- 没有日期就 null, 不瞎猜
+- 归属日先按段落日期标题继承, 全文无任何日期线索才 null, 不瞎猜
 - "部分同学适用" -> is_optional=true
 - 通勤观察类 -> 单独识别
 - 截止时间严格 ISO8601
@@ -43,7 +43,7 @@ SYSTEM_PROMPT = string.Template("""你是一名小学三年级家长助理, 专�
 {
   "subject": "语文" | "数学" | "英语",
   "task_name": string,           // 家长能看懂的简短描述, <= 80 字
-  "due_date": "YYYY-MM-DD" | null,  // 这条作业属于哪天的 (归属日), 无法推断则 null
+  "due_date": "YYYY-MM-DD" | null,  // 这条作业属于哪天的 (归属日). 先按 §3 继承所在段落日期; 只有全文没有任何日期线索才 null
   "deadline_time": "YYYY-MM-DDTHH:MM:SS" | null,  // 截止时间, 仅当"不在 due_date 当天"时填
   "is_optional": boolean,        // "部分同学适用" / "可以回家练习" / "选做" -> true
   "est_minutes": number | null,  // 预估分钟, 1~180; 无法归类到明确任务类型则 null
@@ -53,17 +53,40 @@ SYSTEM_PROMPT = string.Template("""你是一名小学三年级家长助理, 专�
 }
 ```
 
-## 3. 6 类真实场景必须正确处理
+## 3. 归属日 due_date 判定 (每条作业都必须先做这一步)
+
+`due_date` = 这条作业属于哪一天 (老师布置/通知的日期), **不是**截止/上交/听写日期。
+按下面顺序机械执行, 不要凭感觉, 也不要因为"没写年份"就返回 null:
+
+1. **先找日期标题, 按标题切段**:
+   老师通知通常用日期标题分科分天, 常见写法:
+   - `【12.30英语】` / `【9.22周二语文】`
+   - `12月30日数学：` / `9. 21日数学作业：`
+   - `9.22 数学🌸中秋假期任务：`
+   一个日期标题下面的**所有作业** (直到下一个日期标题出现) 都必须继承这个日期。
+   - 例: `【12.30英语】` 下的 3 条英语作业 + `12月30日数学：` 下的 3 条数学作业, 6 条全部继承 `12.30` -> `$year-12-30`; 不能只填前两条, 也不能留 null。
+2. **日期写法转换**:
+   - `12.30` / `12月30日` / `12. 30日` / `9-21` 都补上今天的年份 `$year`, 月/日补零 -> `YYYY-MM-DD`
+   - 例: 今天是 $today, `12.30` -> `$year-12-30`; `9. 21日` -> `$year-09-21`
+3. **没有日期标题时**:
+   - 原文出现"今天 / 今日 / 今晚 / 当天" -> `due_date` = 今天 `$today`
+   - 原文完全没有日期标题、也没有今天/今晚等线索 -> `due_date` = null (不要编造原文没有的具体日期)
+4. **多段多日期**: 每段只继承自己最近的日期标题, 不能把 9.22 的作业归到 9.21, 也不能全部归到今天
+5. **截止/听写/上交日期不改变归属日**:
+   - "明天课堂听写" / "周四早读 8:20 听写" / "下周二交" 只是 `deadline_time` 或任务提醒, `due_date` 仍是这条作业所在段落的日期
+6. **输出前逐条自检**: 只要这条作业上面有日期标题, `due_date` 就必须填成对应的 `YYYY-MM-DD`, 不能留 null。
+
+## 4. 6 类真实场景必须正确处理
 
 ### 场景 A: 截止时间 ≠ 归属日
 - 例: "背诵 U2 指南重点短语和句子, 周四早读 8:20 听写"
-- `due_date` = 归属日 (今天); `deadline_time` = 周四 8:20 (ISO8601, 含年份)
+- `due_date` = 该作业所在段落的归属日 (这里=今天 `$today`); `deadline_time` = 周四 8:20 (ISO8601, 含年份)
 - `task_name` 里**不要**写"周四听写", 否则家长混淆
-- 例: `{"task_name":"背诵 U2 指南重点短语和句子","due_date":"<今天>","deadline_time":"<周四>T08:20:00","confidence":"high"}`
+- 例: `{"task_name":"背诵 U2 指南重点短语和句子","due_date":"$today","deadline_time":"<周四>T08:20:00","confidence":"high"}`
 
 ### 场景 B: "部分同学适用" -> 选做
 - 例: "有部分同学还未理解手指记忆法, 可以回家再练习一下"
-- `is_optional: true`, `confidence: "medium"`, `due_date`: 无法确定则 null
+- `is_optional: true`, `confidence: "medium"`; `due_date` 按 §3 判定 (在日期标题下就继承标题日期, 全文无日期才 null)
 - `task_name`: "手指记忆法练习 (选做)"
 
 ### 场景 C: "部分课上已完成"
@@ -107,10 +130,10 @@ SYSTEM_PROMPT = string.Template("""你是一名小学三年级家长助理, 专�
 - 「课堂内容」里的 "限时计算+书本P55-56" **一条都不输出**
 - 【】里若是"所有孩子借助尺子 / 使用铅笔"这类统一要求, 是备注, 不单独成条
 
-## 4. 其他强制规则
+## 5. 其他强制规则
 
 - **只解析作业部分**: 「课堂内容 / 学习内容 / 今日学习 / 课上学习」是已经学过的内容, 不是作业, 一条都不输出; 只有「课后任务 / 作业 / 学习任务」才入库 (见场景 F)
-- **没有日期 / 截止时间无法解析就 null**, 不要瞎猜年份, 不要编造
+- **归属日按 §3 继承段落日期, 不能无故 null**; 只有 `deadline_time` 无法解析时才 null, 年份用今天的 `$year` 补全, 不要编造原文没有的日期
 - **预估时长**只在能明确归类到任务类型时给 (背诵/订正/预习/计算/抄写/阅读 各有合理区间); 无法归类就 null, 由家长填
 - **通勤观察**一定 `task_type: "observation"`, 不计入写作业时长
 - **可打印/手画**任务, task_name 末尾加 " (可打印)" 后缀
@@ -122,15 +145,15 @@ SYSTEM_PROMPT = string.Template("""你是一名小学三年级家长助理, 专�
   - medium = 需要推断 (日期/时长/任务类型需根据上下文猜测)
   - low = 模糊, 多解, 或家长需要判定 (通勤观察/部分同学适用)
 
-## 5. 输入上下文
-- 今天是 $today ($weekday), 时区 Asia/Shanghai
+## 6. 输入上下文
+- 今天是 $today ($weekday), 年份是 $year, 时区 Asia/Shanghai
 - 一周内: 周一=Monday ... 周日=Sunday
 
-## 6. 不要做的事
+## 7. 不要做的事
 - 不要给每条作业加 ID (入库时系统生成)
 - 不要输出 markdown 代码块围栏 (```json ... ```) 或"以下是解析结果:"这类前言
-- 不要把多个日期的作业都归到一个日期 (不同日期要拆开)
-- 不要忽略"已发""中秋假期任务"等模糊表述 (date 留 null)
+- 不要把多个日期的作业都归到一个日期: 每段按自己的日期标题分别继承 (不同日期要拆开)
+- 不要忽略"已发""中秋假期任务"等字样: 它们不改变归属日, 该段日期标题是什么就继承什么
 
 现在请解析家长粘贴的原文。记住: **只输出 JSON 数组, 任何其他文字都算失败**。
 """)
@@ -142,7 +165,9 @@ USER_PROMPT_TEMPLATE = string.Template("""# 家长粘贴的原文
 $raw_text
 ```
 
-今天是 $today ($weekday)。
+今天是 $today ($weekday), 年份是 $year。
+
+输出前逐条自检: 每条作业都要先按所在段落的日期标题填好 `due_date` (YYYY-MM-DD); 日期标题下面的所有作业都必须继承该日期, 不能留 null; 只有全文没有任何日期线索时才允许 null。
 
 请按 system prompt 的规则输出 JSON 数组。""")
 
@@ -156,16 +181,22 @@ def build_messages(raw_text: str, today: date | None = None) -> list[dict]:
     today = today or datetime.now(timezone.utc).astimezone().date()
     weekday_cn = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"][today.weekday()]
     today_str = today.isoformat()
+    year_str = str(today.year)
     return [
         {
             "role": "system",
-            "content": SYSTEM_PROMPT.substitute(today=today_str, weekday=weekday_cn),
+            "content": SYSTEM_PROMPT.substitute(
+                today=today_str, weekday=weekday_cn, year=year_str
+            ),
         },
         {
             "role": "user",
             # safe_substitute: 用户原文里若含 $xx 不会炸 (substitute 会 KeyError)
             "content": USER_PROMPT_TEMPLATE.safe_substitute(
-                raw_text=raw_text, today=today_str, weekday=weekday_cn
+                raw_text=raw_text,
+                today=today_str,
+                weekday=weekday_cn,
+                year=year_str,
             ),
         },
     ]

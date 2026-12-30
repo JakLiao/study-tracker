@@ -75,6 +75,51 @@ def test_today_and_weekday_substituted():
     assert "$weekday" not in msgs[0]["content"]
 
 
+def test_year_substituted_and_no_placeholder_left():
+    """$year 必须被替换, 否则日期标题补全年份规则会失效."""
+    from datetime import date
+
+    msgs = build_messages("x", today=date(2026, 12, 30))
+    assert "2026" in msgs[0]["content"]
+    assert "$year" not in msgs[0]["content"]
+    assert "$year" not in msgs[1]["content"]
+
+
+def test_prompt_has_mechanical_due_date_inheritance_rule():
+    """2026-12-30 报障: 段落日期标题下的作业必须逐条继承归属日.
+
+    本地小模型实测: 旧 prompt 只有 "无法推断则 null", 12.30 英语后两条 +
+    数学全部 due_date=null。这里守住新的机械规则 (按标题切段 + 继承 + 年份).
+    """
+    content = build_messages("x")[0]["content"]
+    assert "归属日 due_date 判定" in content
+    assert "都必须继承这个日期" in content
+    assert "直到下一个日期标题出现" in content
+    # 中文日期标题写法必须给出样例, 否则小模型只认【】格式
+    assert "12月30日数学" in content
+    assert "9. 21日" in content
+    # 无年份日期用今天年份补齐, 而不是返回 null
+    assert "补上今天的年份" in content
+    # 输出前自检, 防止模型偷懒批量 null
+    assert "输出前逐条自检" in content
+
+
+def test_prompt_removes_harmful_null_date_wording():
+    """旧措辞会把小模型推向"拿不准就 null", 必须删掉."""
+    content = build_messages("x")[0]["content"]
+    assert "无法推断则 null" not in content
+    assert "date 留 null" not in content
+    # 新规则: 只有全文无任何日期线索才允许 null
+    assert "只有全文没有任何日期线索才" in content
+
+
+def test_user_prompt_repeats_due_date_self_check():
+    """user prompt 末尾再提醒一次归属日自检 (小模型对末尾指令更敏感)."""
+    content = build_messages("x")[1]["content"]
+    assert "继承该日期" in content
+    assert "不能留 null" in content
+
+
 def test_user_raw_text_with_dollar_sign_does_not_crash():
     """safe_substitute: 用户原文里若含 $variable, system prompt 仍要能构建 (system 不带 raw)."""
     # system 走 substitute (无 raw, 不会受影响)
