@@ -364,16 +364,16 @@ def archive_activity(activity_id: int) -> dict[str, Any]:
 
 
 def current_activity() -> dict[str, Any] | None:
-    """孩子端看到的活动: 进行中的那一个, 没有就 None."""
+    """孩子端看到的活动: 已发布且未过期的那个 (进行中或未开始预告), 没有就 None."""
     fam, kid = _scope(None, None)
     today = local_today()
     with get_conn() as conn:
         row = conn.execute(
             "SELECT * FROM gem_activities "
             "WHERE family_id = %s AND child_id = %s AND status = 'published' "
-            "AND start_date <= %s AND end_date >= %s "
+            "AND end_date >= %s "
             "ORDER BY published_at DESC NULLS LAST, id DESC LIMIT 1",
-            (fam, kid, today, today),
+            (fam, kid, today),
         ).fetchone()
         if not row:
             return None

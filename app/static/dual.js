@@ -500,7 +500,12 @@ async function renderKidBoard(b, root) {
 
   // 星星按**看板看的那一天**取: 翻到昨天, 罐子画的是昨天拿到的星星,
   // 连续天数也截止昨天 (后端 /kid/stars?date= 就是这么算的)。
-  const stars = await loadKidStars(b.date);
+  // 宝石活动与星星并行拉: 今日页也要能提前看到活动预告 / 进行中入口。
+  const actPromise = (typeof loadActivityKid === 'function')
+    ? loadActivityKid().catch(() => null)
+    : Promise.resolve(null);
+  const [stars, act] = await Promise.all([loadKidStars(b.date), actPromise]);
+  if (typeof _actKid !== 'undefined') _actKid = act;
 
   // 必做: 学科 + 培训 + 习惯都算今天的活。选做单算。
   const all = [];
@@ -509,6 +514,22 @@ async function renderKidBoard(b, root) {
   const pending = all.filter(i => !isSettledItem(i));
   const settled = all.filter(i => isSettledItem(i));
   const optional = b.optional_items || [];
+
+  // 宝石活动横幅: 与灵宠页共用同一份样式与文案。未开始只展示不可点击的
+  // 预告; 进行中点击后跳到灵宠页的「宝石活动」页签。
+  const bannerHtml = (typeof _actBannerHtml === 'function') ? _actBannerHtml() : '';
+  if (bannerHtml) {
+    const bannerEl = el(bannerHtml);
+    root.appendChild(bannerEl);
+    const goAct = bannerEl.matches('[data-go-activity]')
+      ? bannerEl : bannerEl.querySelector('[data-go-activity]');
+    if (goAct) {
+      goAct.addEventListener('click', () => {
+        if (typeof _petPane !== 'undefined') _petPane = 'activity';
+        if (typeof switchTab === 'function') switchTab('pet');
+      });
+    }
+  }
 
   root.appendChild(renderKidHero({
     remaining: pending.length,

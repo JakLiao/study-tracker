@@ -603,14 +603,20 @@ function _actConfirm(opts) {
   return Promise.resolve(!!window.confirm(`${opts.title}\n${opts.lead || ''}`));
 }
 
+// 活动开始时间的相对文案 (家长端卡片与孩子端预告横幅共用)。
+function _actStartRelText(a) {
+  const n = Number(a && a.days_to_start) || 0;
+  if (n <= 0) return '今天开始';
+  return n === 1 ? '明天开始' : `${n} 天后开始`;
+}
+
 // 活动的时间状态说明。家长靠这句话判断"孩子端现在能不能玩"。
 function _actWhenText(a) {
   const start = String(a.start_date || '').slice(0, 10);
   const end = String(a.end_date || '').slice(0, 10);
   if (a.state === 'upcoming') {
-    const n = Number(a.days_to_start) || 0;
-    const rel = n <= 0 ? '今天开始' : (n === 1 ? '明天开始' : `${n} 天后开始`);
-    return `还没开始 · ${rel}（${start} 起），孩子端现在还看不到横幅`;
+    const rel = _actStartRelText(a);
+    return `还没开始 · ${rel}（${start} 起），孩子端已能看到活动预告横幅（还不能抽奖）`;
   }
   if (a.state === 'running') {
     const left = Number(a.days_left) || 0;
@@ -908,7 +914,7 @@ function renderActivityAdmin(root, opts) {
   root.innerHTML = `
     <div class="act-admin">
       <h3>活动管理</h3>
-      <p class="muted">配置一个转盘活动，发布后孩子端灵宠页顶部会出现横幅。</p>
+      <p class="muted">配置一个转盘活动，发布后孩子端灵宠页顶部会出现横幅；还没开始时显示活动预告，孩子不能点击参与。</p>
       ${live
         ? _actLiveCardHtml(live)
         : '<p class="muted">还没有已发布的活动。</p>'}
@@ -1208,9 +1214,8 @@ function _actPublishToast(aid) {
   const start = String(item.start_date || '').slice(0, 10);
   const end = String(item.end_date || '').slice(0, 10);
   if (item.state === 'upcoming') {
-    const n = Number(item.days_to_start) || 0;
-    const rel = n <= 0 ? '今天开始' : (n === 1 ? '明天开始' : `${n} 天后开始`);
-    return `已发布 · ${rel}（${start} 起），到时孩子端灵宠页顶部会出现横幅`;
+    const rel = _actStartRelText(item);
+    return `已发布 · ${rel}（${start} 起），孩子端已能看到活动预告横幅，到时间才能参与`;
   }
   if (item.state === 'ended') {
     return `已发布，但活动日期（${start} ~ ${end}）已经过去，孩子端看不到横幅`;
@@ -1376,13 +1381,26 @@ function _actStageDecorHtml(themeKey, n) {
     : _actFlakesHtml(n);
 }
 
-// 顶部横幅: 只在有进行中的活动时出现。家长已发布但还没到开始日期 / 已过期
-// 都不显示 —— 孩子端只看得见"现在能玩的"。
+// 顶部横幅: 进行中的活动可点击进入抽奖; 已发布但还没开始的活动只展示
+// 「活动预告」—— 不可点击, 提前让孩子开心一下。草稿 / 已过期 / 已归档不显示。
 function _actBannerHtml() {
   const a = _actKid && _actKid.activity;
-  if (!a || a.state !== 'running') return '';
-  const left = Math.min(a.remaining_today, a.remaining_total);
+  if (!a) return '';
   const theme = _actTheme(a.theme).key;
+  if (a.state === 'upcoming') {
+    const rel = _actStartRelText(a);
+    return `
+      <div class="act-banner act-banner--preview" data-act-preview="1" data-act-theme="${theme}">
+        <span class="act-banner__ico" aria-hidden="true">🎁</span>
+        <span class="act-banner__text">
+          <strong>活动预告 · 幸运转盘</strong>
+          <span class="muted">${escapeAttr(a.title || '')}</span>
+        </span>
+        <span class="act-banner__count">${escapeAttr(rel)} · 敬请期待</span>
+      </div>`;
+  }
+  if (a.state !== 'running') return '';
+  const left = Math.min(a.remaining_today, a.remaining_total);
   return `
     <button type="button" class="act-banner" data-go-activity="1" data-act-theme="${theme}">
       <span class="act-banner__ico" aria-hidden="true">🎁</span>
@@ -1394,12 +1412,35 @@ function _actBannerHtml() {
     </button>`;
 }
 
+// 未开始活动的预告内容: 展示转盘与奖品让孩子先期待一下, 但不给抽奖按钮。
+function _actPreviewHtml(a) {
+  const prizes = a.prizes || [];
+  const theme = _actTheme(a.theme).key;
+  const start = String(a.start_date || '').slice(0, 10);
+  const cn = _actCnDate(start);
+  const rel = _actStartRelText(a);
+  return `
+    <div class="act-kid act-kid--preview" data-act-theme="${theme}">
+      <div class="act-stage">
+        ${_actStageDecorHtml(theme, 8)}
+        <div class="act-wheel-stage">${_actWheelSvgHtml(prizes, -1, theme)}</div>
+        <p class="act-kid__meta">活动预告 · <b>${escapeAttr(rel)}</b>${cn ? `（${escapeAttr(cn)} 起）` : ''}</p>
+        <p class="act-preview-tip">活动开始后就能来转盘抽宝石啦，先看看奖品吧！</p>
+      </div>
+      <p class="muted act-kid__hint">现在还不能抽奖哦。</p>
+    </div>`;
+}
+
 // 孩子端「宝石活动」页签的内容。没有进行中的活动时给空态。
 // 横幅不在这里画 —— 它在灵宠页顶栏 (pet.js 的 renderPetPage), 切页签时
 // 一直可见; 再画一遍会变成两条。
 function renderActivityKid(box) {
   if (!box) return;
   const a = _actKid && _actKid.activity;
+  if (a && a.state === 'upcoming') {
+    box.innerHTML = _actPreviewHtml(a);
+    return;
+  }
   if (!a || a.state !== 'running') {
     box.innerHTML = `
       <div class="act-empty">
@@ -1548,8 +1589,8 @@ async function _actSpin(btn) {
     await loadActivityKid();
   } catch (e) { /* 同步不到就按现有格子抽 */ }
   const a = _actKid && _actKid.activity;
-  if (!a) {
-    // 活动刚被家长结束/撤掉了 -> 页签画成空态, 别让按钮一直点不动
+  if (!a || a.state !== 'running') {
+    // 活动刚被家长结束/撤掉, 或还没到开始时间 (只剩预告) -> 重画页签, 不发起抽奖
     _actSpinning = false;
     if (btn) btn.disabled = false;
     if (host && typeof renderActivityKid === 'function') renderActivityKid(host);
@@ -1679,7 +1720,7 @@ async function _actRefreshKid() {
   }
   const a = _actKid && _actKid.activity;
   const box = document.querySelector('.act-kid');
-  if (!box || !a) return;
+  if (!box || !a || a.state !== 'running') return;
   const left = Math.min(a.remaining_today, a.remaining_total);
   const meta = box.querySelector('.act-kid__meta');
   if (meta) {

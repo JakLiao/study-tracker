@@ -227,8 +227,23 @@ def test_future_activity_is_upcoming_not_ended(app_client):
     assert items[0]["status"] == "published"
     assert items[0]["state"] == "upcoming"
     assert items[0]["days_to_start"] == 1
-    # 孩子端现在还看不到它 (还没开始)
-    assert app_client.get("/api/kid/activities").json()["activity"] is None
+    # 孩子端能看到它作为活动预告, 但状态是未开始 (不能参与抽奖)
+    kid = app_client.get("/api/kid/activities").json()["activity"]
+    assert kid is not None
+    assert kid["id"] == aid
+    assert kid["state"] == "upcoming"
+    assert kid["days_to_start"] == 1
+
+
+def test_spin_rejected_before_activity_starts(app_client):
+    """未开始的活动孩子端只显示预告, 抽奖请求仍被服务端拒绝."""
+    tomorrow = _today() + timedelta(days=1)
+    aid = _create(app_client, start_date=tomorrow.isoformat(), end_date=tomorrow.isoformat())
+    app_client.post(f"/api/kid/activities/admin/{aid}/publish")
+
+    r = app_client.post(f"/api/kid/activities/{aid}/spin", json={"client_token": "tok-abcdefgh"})
+    assert r.status_code == 400, r.text
+    assert r.json()["error"]["code"] == "4034"
 
 
 def test_today_activity_is_running(app_client):

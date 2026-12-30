@@ -433,6 +433,174 @@ console.log(JSON.stringify(out));
     assert out["spentText"] is True
 
 
+def test_kid_upcoming_activity_preview_not_spinnable():
+    """未开始的活动: 孩子端能看到预告转盘, 但没有抽奖按钮, 也不会发出抽奖请求."""
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const jsPath = process.argv[2] || process.argv[1];
+const dom = new JSDOM('<!doctype html><html><body><div class="pet-body" id="box"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s || '')
+  .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+w.el = (html) => { const t = w.document.createElement('template'); t.innerHTML = html; return t.content.firstElementChild; };
+let activity = {
+  id: 1, title: '元旦奇遇转盘', state: 'upcoming', days_to_start: 1,
+  start_date: '2026-12-31', end_date: '2027-01-03',
+  prizes: [{ key: 'p1', label: '10 颗宝石', gems: 10 }],
+  remaining_today: 2, remaining_total: 5,
+};
+const spinCalls = [];
+w.api = async (method, path) => {
+  if (path === '/kid/activities') return { activity: activity };
+  if (method === 'POST' && path.endsWith('/spin')) { spinCalls.push(1); return {}; }
+  return {};
+};
+w.toast = () => {};
+w.eval(fs.readFileSync(jsPath, 'utf8')
+  + '\n;globalThis.__setActKid = (v) => { _actKid = v; };');
+const box = w.document.getElementById('box');
+const out = {};
+(async () => {
+  w.__setActKid({ activity: activity });
+  w.renderActivityKid(box);
+  out.previewShown = !!box.querySelector('.act-kid--preview');
+  out.previewHasWheel = !!box.querySelector('.act-wheel');
+  out.previewHasSpinBtn = !!box.querySelector('[data-act-spin]');
+  out.previewBannerInPane = box.querySelectorAll('.act-banner').length;
+  out.previewText = box.textContent.replace(/\s+/g, ' ').trim();
+
+  // 运行中 -> 有抽奖按钮; 点下去前活动变成未开始 -> 不发请求, 重画成预告
+  activity = { id: 2, title: '进行中活动', state: 'running',
+    prizes: [{ key: 'p1', label: '5 颗宝石', gems: 5 }],
+    remaining_today: 1, remaining_total: 1 };
+  w.__setActKid({ activity: activity });
+  w.renderActivityKid(box);
+  const btn = box.querySelector('[data-act-spin]');
+  out.runningHasSpinBtn = !!btn;
+  activity = { id: 3, title: '未开始活动', state: 'upcoming', days_to_start: 2,
+    start_date: '2027-01-01', end_date: '2027-01-03',
+    prizes: [{ key: 'p1', label: '5 颗宝石', gems: 5 }],
+    remaining_today: 1, remaining_total: 1 };
+  btn.click();
+  await new Promise(r => setTimeout(r, 100));
+  out.spinCallsAfterGuard = spinCalls.length;
+  out.previewAfterGuard = !!box.querySelector('.act-kid--preview');
+  out.spinBtnAfterGuard = !!box.querySelector('[data-act-spin]');
+  console.log(JSON.stringify(out));
+})();
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out["previewShown"] is True, out
+    assert out["previewHasWheel"] is True, out
+    assert out["previewHasSpinBtn"] is False, out
+    assert out["previewBannerInPane"] == 0, out
+    assert "活动预告" in out["previewText"], out
+    assert "明天开始" in out["previewText"], out
+    assert "现在还不能抽奖" in out["previewText"], out
+    assert out["runningHasSpinBtn"] is True, out
+    assert out["spinCallsAfterGuard"] == 0, out
+    assert out["previewAfterGuard"] is True, out
+    assert out["spinBtnAfterGuard"] is False, out
+
+
+def test_kid_board_shows_activity_banner():
+    """孩子端「今日」页也显示活动横幅: 未开始只展示不可点击预告, 进行中可跳去灵宠活动页."""
+    if not jsdom_available:
+        pytest.skip("jsdom 不可用")
+    harness = r"""
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+const [dualPath, actPath] = process.argv.slice(-2);
+const dom = new JSDOM('<!doctype html><html><body>'
+  + '<div id="board-title"></div><div id="board-content"></div></body></html>',
+  { url: 'http://127.0.0.1:8876/#/board', runScripts: 'outside-only', pretendToBeVisual: true });
+const w = dom.window;
+w.escapeAttr = (s) => String(s || '')
+  .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+w.el = (html) => { const t = w.document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
+let activity = {
+  id: 1, title: '元旦幸运大转盘', state: 'upcoming', days_to_start: 1,
+  start_date: '2026-12-31', end_date: '2027-01-03', theme: 'newyear',
+  prizes: [{ key: 'p1', label: '10 颗宝石', gems: 10 }],
+  remaining_today: 1, remaining_total: 3,
+};
+const calls = [];
+const switchCalls = [];
+w.api = async (method, path) => {
+  calls.push(method + ' ' + path);
+  if (path === '/kid/activities') return { activity: activity };
+  if (path.startsWith('/kid/stars')) return { today_earned: 0, balance: 0, streak: { current: 0 } };
+  return {};
+};
+w.switchTab = (name) => { switchCalls.push(name); };
+w.eval('const SUBJECT_ORDER = ["语文", "数学", "英语"];\n'
+  + fs.readFileSync(dualPath, 'utf8') + '\n'
+  + fs.readFileSync(actPath, 'utf8') + '\n'
+  + 'let _petPane = "pet";\n'
+  + 'globalThis.__getPetPane = () => _petPane;');
+const root = w.document.getElementById('board-content');
+const board = { date: '2026-12-30', label: '今天', is_today: false,
+  by_subject: {}, by_kind: {}, optional_items: [] };
+const out = {};
+(async () => {
+  await w.renderKidBoard(board, root);
+  out.activityFetched = calls.includes('GET /kid/activities');
+  const preview = root.querySelector('.act-banner');
+  out.previewShown = !!preview;
+  out.previewFirst = root.firstElementChild === preview;
+  out.previewTag = preview ? preview.tagName : '';
+  out.previewGo = !!(preview && preview.hasAttribute('data-go-activity'));
+  out.previewText = preview ? preview.textContent.replace(/\s+/g, ' ').trim() : '';
+
+  activity = { id: 2, title: '进行中活动', state: 'running',
+    prizes: [{ key: 'p1', label: '5 颗宝石', gems: 5 }],
+    remaining_today: 2, remaining_total: 5 };
+  await w.renderKidBoard(board, root);
+  const running = root.querySelector('.act-banner');
+  out.runningTag = running ? running.tagName : '';
+  out.runningGo = !!(running && running.hasAttribute('data-go-activity'));
+  if (running) running.click();
+  out.switchCalls = switchCalls;
+  out.petPane = w.__getPetPane();
+
+  activity = null;
+  await w.renderKidBoard(board, root);
+  out.noBanner = !root.querySelector('.act-banner');
+  console.log(JSON.stringify(out));
+})();
+"""
+    import subprocess as sp
+    res = sp.run(
+        [node, "-e", harness, str(ROOT / "app/static/dual.js"),
+         str(ROOT / "app/static/activity.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out["activityFetched"] is True, out
+    assert out["previewShown"] is True, out
+    assert out["previewFirst"] is True, out
+    assert out["previewTag"] == "DIV", out
+    assert out["previewGo"] is False, out
+    assert "活动预告" in out["previewText"], out
+    assert "明天开始" in out["previewText"], out
+    assert out["runningTag"] == "BUTTON", out
+    assert out["runningGo"] is True, out
+    assert out["switchCalls"] == ["pet"], out
+    assert out["petPane"] == "activity", out
+    assert out["noBanner"] is True, out
+
+
 def test_kid_spin_flow_behaviour():
     """孩子端抽奖的真实行为 —— 不是源码里有没有某个字符串.
 
@@ -518,13 +686,18 @@ const degOf = (s) => {
 };
 
 (async () => {
-  // --- 横幅: 只在进行中出现 ---
+  // --- 横幅: 进行中可点击参与; 未开始只展示预告且不可点击 ---
   w.__setActKid({ activity: null });
   out.bannerNull = w._actBannerHtml();
   for (const st of ['draft', 'ended', 'archived']) {
     w.__setActKid({ activity: Object.assign(activity(), { state: st }) });
     out['banner_' + st] = w._actBannerHtml();
   }
+  w.__setActKid({ activity: Object.assign(activity(), { state: 'upcoming', days_to_start: 1 }) });
+  const upBanner = w.el(w._actBannerHtml());
+  out.bannerUpcomingTag = upBanner ? upBanner.tagName : '';
+  out.bannerUpcomingGo = !!(upBanner && upBanner.hasAttribute('data-go-activity'));
+  out.bannerUpcomingText = upBanner ? upBanner.textContent.replace(/\s+/g, ' ').trim() : '';
   w.__setActKid({ activity: activity() });
   out.bannerRunning = w._actBannerHtml();
 
@@ -667,11 +840,15 @@ const degOf = (s) => {
     )
     assert res.returncode == 0, res.stderr
     out = json.loads(res.stdout.strip().splitlines()[-1])
-    # 横幅: 只在进行中出现
+    # 横幅: 进行中可点击; 未开始只展示不可点击的预告
     assert out["bannerNull"] == "", out
     for st in ("draft", "ended", "archived"):
         assert out[f"banner_{st}"] == "", out
     assert out["bannerRunning"], out
+    assert out["bannerUpcomingTag"] == "DIV", out
+    assert out["bannerUpcomingGo"] is False, out
+    assert "活动预告" in out["bannerUpcomingText"], out
+    assert "明天开始" in out["bannerUpcomingText"], out
     # 页签里不能再画一条横幅
     assert out["paneBanners"] == 0, out
     # 连点两次 -> 一次请求
